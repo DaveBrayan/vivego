@@ -308,7 +308,7 @@
             $ticketBuyerName = $realTicket?->buyer_name ?? ($ticketItem['buyer_name'] ?? ($nominatedFallback['name'] ?? $sale->buyer_name));
             $ticketBuyerDni = $realTicket?->buyer_dni ?? ($ticketItem['buyer_dni'] ?? ($nominatedFallback['dni'] ?? $sale->buyer_dni));
 
-            $qrPayload = $realTicket?->qr_payload ?? ($ticketItem['qr_payload'] ?? "VIVEGO|{$sale->receipt_number}|EVT-{$sale->event_id}|DNI-{$ticketBuyerDni}|TICK-" . ($i + 1));
+            $qrPayload = $realTicket?->qr_payload ?? ($ticketItem['qr_payload'] ?? "VIVEGO|{$sale->receipt_number}|EVT-{$sale->event_id}|DNI-{$ticketBuyerDni}|TICK-" . ($i + 1) . "|{$hashVal}");
             
             // Generación de código QR local ultra-rápida (in-memory SVG)
             $qrBase64 = '';

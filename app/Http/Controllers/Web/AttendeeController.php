@@ -954,7 +954,7 @@ class AttendeeController extends Controller
                 if ($saleTickets->isNotEmpty()) {
                     if ($hasTickIdx) {
                         // A) Primero verificar si coincide directamente con el ticket_number numérico
-                        $matchedByNum = $saleTickets->where('ticket_number', $tickIdx)->first();
+                        $matchedByNum = $saleTickets->where('ticket_number', $tickIdx)->sortByDesc('is_used')->first();
                         if ($matchedByNum) {
                             if ($foundHash && empty($matchedByNum->validation_hash)) {
                                 $matchedByNum->validation_hash = $foundHash;
@@ -975,12 +975,10 @@ class AttendeeController extends Controller
                             return $ticket;
                         }
                     } else {
-                        // Si se buscó manualmente solo por número de recibo:
-                        if ($saleTickets->count() === 1) {
-                            return $saleTickets->first();
-                        }
-                        $unused = $saleTickets->firstWhere('is_used', false);
-                        return $unused ?: $saleTickets->first();
+                        // Si se buscó manualmente solo por número de recibo o QR sin índice:
+                        // Opción A: Resolución estrictamente determinística de uso único. Si ya fue escaneado,
+                        // priorizar el boleto que ya fue usado para bloquear cualquier intento repetido inmediatamente.
+                        return $saleTickets->sortByDesc('is_used')->first();
                     }
                 }
 
@@ -1020,8 +1018,8 @@ class AttendeeController extends Controller
                     if ($hasTickIdx && ($tickIdx - 1) < $saleTickets->count()) {
                         return $saleTickets->values()->get($tickIdx - 1);
                     }
-                    $unused = $saleTickets->firstWhere('is_used', false);
-                    return $unused ?: $saleTickets->first();
+                    // Opción A: Resolución determinística de uso único, priorizando boletos usados para bloquear repeticiones
+                    return $saleTickets->sortByDesc('is_used')->first();
                 }
             }
         }
