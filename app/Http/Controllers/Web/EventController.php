@@ -644,9 +644,15 @@ class EventController extends Controller
             $backgroundMobileImage = array_key_exists('background_mobile_image', $validated) ? $this->saveBase64Image($validated['background_mobile_image'], 'events', 'bg_mobile') : $event->background_mobile_image;
             $artistImage = array_key_exists('artist_image', $validated) ? $this->saveBase64Image($validated['artist_image'], 'events', 'artist_cutout') : $event->artist_image;
 
+            $newSlug = $event->slug;
+            $expectedBase = Str::slug($validated['title']);
+            if (empty($newSlug) || (!str_starts_with($newSlug, $expectedBase . '-') && $newSlug !== $expectedBase)) {
+                $newSlug = $expectedBase . '-' . $event->id;
+            }
+
             $event->update([
                 'title' => $validated['title'],
-                'slug' => Str::slug($validated['title']) . '-' . $event->id,
+                'slug' => $newSlug,
                 'category_name' => $validated['category_name'] ?? $event->category_name,
                 'company_name' => $validated['company_name'] ?? $event->company_name,
                 'banner_image' => $bannerImage,
@@ -1403,6 +1409,15 @@ class EventController extends Controller
                 $zCap = (int) ($z['capacity'] ?? 0);
                 $z['physical_capacity'] = 0;
                 $z['virtual_capacity'] = $zCap;
+
+                if (!empty($z['subsectors']) && is_array($z['subsectors'])) {
+                    foreach ($z['subsectors'] as $sub) {
+                        $subName = trim((string) ($sub['name'] ?? ''));
+                        if ($subName !== '') {
+                            $numberedZoneNames[strtoupper($subName)] = $subName;
+                        }
+                    }
+                }
             }
         }
         unset($z);

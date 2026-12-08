@@ -326,7 +326,8 @@ class CustomerPortalController extends Controller
             ], 422);
         }
 
-        $zonesRaw = is_array($event->zones) ? $event->zones : (is_string($event->zones) ? json_decode($event->zones, true) : []);
+        $rawZones = is_array($event->zones) ? $event->zones : (is_string($event->zones) ? json_decode($event->zones, true) : []);
+        $zonesRaw = !empty($rawZones) ? \App\Models\Event::expandZonesWithSubsectors($rawZones, false) : [];
         $quantity = max(1, (int) $sale->quantity);
         $currentUnitPrice = (float) $sale->unit_price;
         if ($currentUnitPrice <= 0 && (float) $sale->total_amount > 0) {

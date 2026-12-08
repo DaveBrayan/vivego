@@ -27,6 +27,11 @@
         bgOpacity: 0.85,
         viewportWidth: 1000,
         viewportHeight: 650,
+        selectedSeatIds: [],
+        selectedSeatZoneId: null,
+        isMarqueeSelecting: false,
+        marqueeStart: null,
+        buyerPreviewSelectedSeats: [],
 
         init: function() {
             this.loadInitialZonesFromDom();
@@ -37,10 +42,18 @@
         },
 
         bindContextMenuDismiss: function() {
-            document.addEventListener('click', () => this.hideContextMenu());
+            document.addEventListener('click', (e) => {
+                this.hideContextMenu();
+                if (!e.target.closest('#seatContextMenu')) {
+                    this.hideSeatContextMenu();
+                }
+            });
             document.addEventListener('contextmenu', (e) => {
                 if (!e.target.closest('.svg-zone-polygon')) {
                     this.hideContextMenu();
+                }
+                if (!e.target.closest('.svg-seat-item') && !e.target.closest('#seatContextMenu')) {
+                    this.hideSeatContextMenu();
                 }
             });
         },
@@ -148,6 +161,24 @@
                         const uniqueC = new Set(pz.seats.map(s => s.col).filter(Boolean));
                         if (uniqueR.size > 0) sRows = uniqueR.size;
                         if (uniqueC.size > 0) sCols = uniqueC.size;
+                        if (!sRows) {
+                            const uniqueY = new Set(pz.seats.map(s => Math.round(s.y || 0)));
+                            if (uniqueY.size > 0) sRows = uniqueY.size;
+                        }
+                        if (!sCols) {
+                            const uniqueX = new Set(pz.seats.map(s => Math.round(s.x || 0)));
+                            if (uniqueX.size > 0) sCols = uniqueX.size;
+                        }
+                    }
+
+                    let detectedRowType = pz.seat_row_type || pz.row_type || null;
+                    let detectedColType = pz.seat_col_type || pz.col_type || null;
+                    if (!detectedRowType && Array.isArray(pz.seats) && pz.seats.length > 0) {
+                        const hasEmptyRows = pz.seats.every(s => s.row === '' || s.row === null || s.row === undefined);
+                        if (hasEmptyRows) {
+                            detectedRowType = 'none';
+                            if (!detectedColType) detectedColType = 'sequential';
+                        }
                     }
 
                     const hasPts = Array.isArray(pz.points) && pz.points.length >= 3;
@@ -171,14 +202,15 @@
                         presale_stock: isPresale ? (parseInt(pz.presale_stock) || null) : null,
                         points: hasPts ? pz.points : defaultPoints,
                         seats: Array.isArray(pz.seats) ? pz.seats : [],
+                        subsectors: Array.isArray(pz.subsectors) ? pz.subsectors : [],
                         seat_rows: sRows,
                         seat_cols: sCols,
                         rows: sRows,
                         cols: sCols,
-                        seat_row_type: pz.seat_row_type || pz.row_type || 'letters',
-                        seat_col_type: pz.seat_col_type || pz.col_type || 'numbers',
-                        row_type: pz.seat_row_type || pz.row_type || 'letters',
-                        col_type: pz.seat_col_type || pz.col_type || 'numbers'
+                        seat_row_type: detectedRowType || 'letters',
+                        seat_col_type: detectedColType || 'numbers',
+                        row_type: detectedRowType || 'letters',
+                        col_type: detectedColType || 'numbers'
                     });
                 });
             } else {
@@ -424,6 +456,7 @@
                     presale_stock: presaleStock,
                     points: (existing && Array.isArray(existing.points) && existing.points.length >= 3) ? existing.points : defaultPoints,
                     seats: existing ? (existing.seats || []) : [],
+                    subsectors: existing && Array.isArray(existing.subsectors) ? existing.subsectors : [],
                     seat_rows: existing ? (existing.seat_rows || existing.rows) : null,
                     seat_cols: existing ? (existing.seat_cols || existing.cols) : null,
                     rows: existing ? (existing.rows || existing.seat_rows) : null,
@@ -482,6 +515,10 @@
                     presale_end_date: isPresale ? (z.presale_end_date || null) : null,
                     presale_stock: isPresale ? (parseInt(z.presale_stock) || null) : null,
                     seats: isStage ? [] : (Array.isArray(z.seats) ? z.seats : []),
+                    subsectors: isStage ? [] : (Array.isArray(z.subsectors) ? z.subsectors.map(sub => {
+                        const subCount = Array.isArray(z.seats) ? z.seats.filter(s => s.subsector_id === sub.id).length : 0;
+                        return { ...sub, capacity: subCount };
+                    }).filter(sub => sub.capacity > 0) : []),
                     seat_rows: isStage ? null : (parseInt(z.seat_rows || z.rows) || null),
                     seat_cols: isStage ? null : (parseInt(z.seat_cols || z.cols) || null),
                     rows: isStage ? null : (parseInt(z.seat_rows || z.rows) || null),
@@ -492,6 +529,77 @@
                     col_type: isStage ? null : (z.seat_col_type || z.col_type || null)
                 };
             });
+        },
+
+        /**
+         * Retorna la lista de entradas/sectores vendibles expandiendo subsectores cuando existen.
+         * Si una zona no tiene subsectores, se retorna tal cual (100% retrocompatible).
+         */
+        getSellableZones: function() {
+            const expanded = [];
+            (this.zones || []).forEach(z => {
+                if (this.isStageZone(z)) return;
+                const subs = Array.isArray(z.subsectors) ? z.subsectors : [];
+                const seats = Array.isArray(z.seats) ? z.seats : [];
+
+                if (subs.length === 0 || seats.length === 0) {
+                    expanded.push(z);
+                    return;
+                }
+
+                const subMap = {};
+                subs.forEach(s => { if (s && s.id) subMap[s.id] = { sub: s, seats: [] }; });
+                const baseSeats = [];
+
+                seats.forEach(seat => {
+                    if (seat.subsector_id && subMap[seat.subsector_id]) {
+                        subMap[seat.subsector_id].seats.push(seat);
+                    } else {
+                        baseSeats.push(seat);
+                    }
+                });
+
+                const hasAssigned = Object.values(subMap).some(item => item.seats.length > 0);
+                if (!hasAssigned) {
+                    expanded.push(z);
+                    return;
+                }
+
+                if (baseSeats.length > 0) {
+                    expanded.push({
+                        ...z,
+                        capacity: baseSeats.length,
+                        seats: baseSeats,
+                        is_subsector: false,
+                        parent_zone_id: z.id,
+                        parent_zone_name: z.name
+                    });
+                }
+
+                subs.forEach(sub => {
+                    const entry = subMap[sub.id];
+                    if (!entry || entry.seats.length === 0) return;
+                    expanded.push({
+                        id: sub.id,
+                        name: sub.name,
+                        capacity_type: 'Butacas Numeradas',
+                        capacity: entry.seats.length,
+                        price: (sub.price !== undefined && sub.price !== null) ? parseFloat(sub.price) : (parseFloat(z.price) || 0),
+                        color: sub.color || z.color,
+                        seats: entry.seats,
+                        presale_enabled: z.presale_enabled,
+                        presale_discount: z.presale_discount,
+                        presale_price: z.presale_price,
+                        presale_start_date: z.presale_start_date,
+                        presale_end_date: z.presale_end_date,
+                        is_subsector: true,
+                        subsector_id: sub.id,
+                        parent_zone_id: z.id,
+                        parent_zone_name: z.name
+                    });
+                });
+            });
+            return expanded;
         },
 
         setTool: function(toolName) {
@@ -515,6 +623,13 @@
                 }
                 if (polygonActionPill) polygonActionPill.style.display = 'none';
                 if (viewport) viewport.style.cursor = 'default';
+            } else if (toolName === 'select_seats') {
+                if (indicator) {
+                    indicator.innerHTML = '🪑 Marcando Butacas (Clic o arrastra un recuadro)';
+                    indicator.className = 'dash-badge-custom badge-green';
+                }
+                if (polygonActionPill) polygonActionPill.style.display = 'none';
+                if (viewport) viewport.style.cursor = 'crosshair';
             } else if (toolName === 'polygon') {
                 if (indicator) {
                     indicator.innerHTML = '📐 Trazando Polígono';
@@ -1407,6 +1522,10 @@
         },
 
         selectZone: function(zoneId) {
+            if (this.selectedSeatZoneId && this.selectedSeatZoneId !== zoneId) {
+                this.selectedSeatIds = [];
+                this.selectedSeatZoneId = null;
+            }
             this.selectedZoneId = zoneId;
             this.selectedPointIdx = null;
             this.render();
@@ -1454,6 +1573,10 @@
         deleteSelectedZone: function() {
             this.hideContextMenu();
             if (!this.selectedZoneId) return;
+            if (this.selectedSeatZoneId === this.selectedZoneId) {
+                this.selectedSeatIds = [];
+                this.selectedSeatZoneId = null;
+            }
             this.zones = this.zones.filter(item => item.id !== this.selectedZoneId);
             this.selectedZoneId = this.zones.length > 0 ? this.zones[0].id : null;
             this.selectedPointIdx = null;
@@ -1467,6 +1590,9 @@
                 this.zones = [];
                 this.selectedZoneId = null;
                 this.selectedPointIdx = null;
+                this.selectedSeatIds = [];
+                this.selectedSeatZoneId = null;
+                this.buyerPreviewSelectedSeats = [];
                 this.render();
                 this.syncToStandardTable();
             }
@@ -1628,15 +1754,48 @@
             }, 300);
         },
 
+        onSeatGenRowTypeChange: function() {
+            const rowSelect = document.getElementById('seatGenRowType');
+            const colSelect = document.getElementById('seatGenColType');
+            if (rowSelect && colSelect && rowSelect.value === 'none') {
+                colSelect.value = 'sequential';
+            }
+            this.updateSeatNomenclaturePreview();
+            this.onSeatGenDimensionsChange();
+        },
+
+        onSeatGenColTypeChange: function() {
+            const rowSelect = document.getElementById('seatGenRowType');
+            const colSelect = document.getElementById('seatGenColType');
+            if (rowSelect && colSelect && colSelect.value === 'sequential') {
+                rowSelect.value = 'none';
+            }
+            this.updateSeatNomenclaturePreview();
+            this.onSeatGenDimensionsChange();
+        },
+
         updateSeatNomenclaturePreview: function() {
             const previewEl = document.getElementById('seatNomenclaturePreview');
             if (!previewEl) return;
 
+            const numRows = parseInt(document.getElementById('seatGenRows')?.value) || 5;
+            const numCols = parseInt(document.getElementById('seatGenCols')?.value) || 10;
             const rowType = document.getElementById('seatGenRowType')?.value || 'letters';
             const colType = document.getElementById('seatGenColType')?.value || 'numbers';
 
+            if (rowType === 'none') {
+                const total = Math.max(1, numRows * numCols);
+                previewEl.textContent = `Solo números sin letras: 1, 2, 3 ... ${total}`;
+                return;
+            }
+
             const rowSample = rowType === 'numbers' ? '1' : 'A';
             const colSample = colType === 'letters' ? 'A' : '1';
+
+            if (colType === 'sequential') {
+                previewEl.textContent = `Fila ${rowSample} - Correlativo (${rowSample}1, ${rowSample}2...)`;
+                return;
+            }
 
             previewEl.textContent = `Fila ${rowSample} - Asiento ${colSample} (${rowSample}-${colSample})`;
         },
@@ -1720,10 +1879,14 @@
 
             const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
             const seats = [];
+            let seqCounter = 0;
 
             for (let r = 0; r < numRows; r++) {
-                let rowCode, rowTitle;
-                if (rowType === 'numbers') {
+                let rowCode = '', rowTitle = '';
+                if (rowType === 'none') {
+                    rowCode = '';
+                    rowTitle = '';
+                } else if (rowType === 'numbers') {
                     rowCode = String(r + 1);
                     rowTitle = `Fila ${r + 1}`;
                 } else {
@@ -1734,21 +1897,42 @@
                 const curY = minY + (r * yStep);
 
                 for (let c = 0; c < numCols; c++) {
-                    let colCode, seatTitle;
-                    if (colType === 'letters') {
-                        colCode = alphabet[c % alphabet.length];
-                        seatTitle = `Asiento ${colCode}`;
+                    seqCounter++;
+                    let colCode, seatTitle, shortCode, fullLabel, seatId;
+                    const curX = minX + (c * xStep);
+
+                    if (rowType === 'none') {
+                        if (colType === 'letters') {
+                            colCode = alphabet[c % alphabet.length];
+                            shortCode = `${r + 1}-${colCode}`;
+                            fullLabel = `Fila ${r + 1} - Asiento ${colCode}`;
+                            seatId = `${z.id}_${r + 1}_${colCode}`;
+                        } else {
+                            colCode = String(seqCounter);
+                            shortCode = String(seqCounter);
+                            fullLabel = `Butaca ${seqCounter}`;
+                            seatId = `${z.id}_S${seqCounter}`;
+                        }
+                    } else if (colType === 'sequential') {
+                        colCode = String(seqCounter);
+                        shortCode = `${rowCode}-${colCode}`;
+                        fullLabel = `${rowTitle} - Asiento ${colCode}`;
+                        seatId = `${z.id}_${rowCode}_${colCode}`;
                     } else {
-                        colCode = String(c + 1);
-                        seatTitle = `Asiento ${colCode}`;
+                        if (colType === 'letters') {
+                            colCode = alphabet[c % alphabet.length];
+                            seatTitle = `Asiento ${colCode}`;
+                        } else {
+                            colCode = String(c + 1);
+                            seatTitle = `Asiento ${colCode}`;
+                        }
+                        shortCode = `${rowCode}-${colCode}`;
+                        fullLabel = `${rowTitle} - ${seatTitle}`;
+                        seatId = `${z.id}_${rowCode}_${colCode}`;
                     }
 
-                    const curX = minX + (c * xStep);
-                    const shortCode = `${rowCode}-${colCode}`;
-                    const fullLabel = `${rowTitle} - ${seatTitle}`;
-
                     seats.push({
-                        id: `${z.id}_${rowCode}_${colCode}`,
+                        id: seatId,
                         row: rowCode,
                         col: colCode,
                         number: shortCode,
@@ -1762,6 +1946,9 @@
             }
 
             z.seats = seats;
+            z.subsectors = [];
+            this.selectedSeatIds = [];
+            this.selectedSeatZoneId = null;
             z.capacity = seats.length;
             z.capacity_type = 'Butacas Numeradas';
             z.seat_rows = numRows;
@@ -1804,6 +1991,11 @@
             }
 
             z.seats = [];
+            z.subsectors = [];
+            if (this.selectedSeatZoneId === z.id) {
+                this.selectedSeatIds = [];
+                this.selectedSeatZoneId = null;
+            }
             z.capacity_type = 'General';
             z.seat_rows = null;
             z.seat_cols = null;
@@ -1916,6 +2108,8 @@
             this.renderZonesList();
             this.renderPreviewLayer();
             this.updateZoomTransform();
+            this.updateSeatSelectionBar();
+            this.renderBuyerPreviewOverlay();
         },
 
         renderSvgZones: function() {
@@ -1946,8 +2140,11 @@
                 polygon.setAttribute('class', `svg-zone-polygon ${isSelected ? 'selected' : ''}`);
                 
                 polygon.onmousedown = (e) => {
+                    if (this.currentTool === 'select_seats' || (e.shiftKey && this.currentTool === 'select')) {
+                        return;
+                    }
                     e.stopPropagation();
-                    if (e.button === 0 && this.currentTool === 'select') {
+                    if (e.button === 0 && this.currentTool === 'select' && !this.isBuyerPreview) {
                         // Detección directa de vértice al hacer clic sobre el polígono (arrastre a la primera)
                         const coords = this.getSvgCoordinates(e);
                         const hitRadius = Math.max(12, 18 / this.zoom);
@@ -2153,25 +2350,15 @@
                     const padT = sMinY - zMinY;
                     const padB = zMaxY - sMaxY;
 
-                    const sCols = parseInt(z.seat_cols || z.cols) || (Array.isArray(z.seats) ? new Set(z.seats.map(s => s.col)).size : 10);
-                    const sRows = parseInt(z.seat_rows || z.rows) || (Array.isArray(z.seats) ? new Set(z.seats.map(s => s.row)).size : 5);
+                    const sCols = parseInt(z.seat_cols || z.cols) || (Array.isArray(z.seats) ? Math.max(1, new Set(z.seats.map(s => Math.round(s.x || 0))).size) : 10);
+                    const sRows = parseInt(z.seat_rows || z.rows) || (Array.isArray(z.seats) ? Math.max(1, new Set(z.seats.map(s => Math.round(s.y || 0))).size) : 5);
 
-                    let desiredPadX = Math.max(20, Math.min(45, Math.round(zW * 0.08)));
-                    if (sCols >= 16) {
-                        desiredPadX = Math.max(16, Math.min(26, Math.round(zW * 0.04)));
-                    } else if (sCols >= 10) {
-                        desiredPadX = Math.max(20, Math.min(32, Math.round(zW * 0.06)));
-                    }
+                    const desiredPadX = Math.max(12, Math.min(28, Math.round(zW * 0.05)));
+                    const desiredPadY = Math.max(10, Math.min(26, Math.round(zH * 0.12)));
 
-                    let desiredPadY = Math.max(20, Math.min(42, Math.round(zH * 0.08)));
-                    if (sRows >= 12) {
-                        desiredPadY = Math.max(16, Math.min(24, Math.round(zH * 0.04)));
-                    } else if (sRows >= 8) {
-                        desiredPadY = Math.max(18, Math.min(30, Math.round(zH * 0.06)));
-                    }
-
-                    const minAllowedPad = (sCols >= 16 || sRows >= 12) ? 12 : 18;
-                    if (padL < minAllowedPad || padR < minAllowedPad || padT < minAllowedPad || padB < minAllowedPad) {
+                    const minAllowedPadX = 10;
+                    const minAllowedPadY = 8;
+                    if (padL < minAllowedPadX || padR < minAllowedPadX || padT < minAllowedPadY || padB < minAllowedPadY) {
                         const sW = Math.max(1, sMaxX - sMinX);
                         const sH = Math.max(1, sMaxY - sMinY);
                         const targetMinX = zMinX + desiredPadX;
@@ -2216,8 +2403,41 @@
                     const strokeW = seatSize < 20 ? 0.9 : 1.3;
 
                     z.seats.forEach((s, sIdx) => {
+                        const seatId = s.id || `${z.id}_idx_${sIdx}`;
+                        if (!s.id) s.id = seatId;
+
+                        const subObj = (s.subsector_id && Array.isArray(z.subsectors))
+                            ? z.subsectors.find(sb => sb.id === s.subsector_id)
+                            : null;
+                        const effectiveZoneName = subObj ? subObj.name : (s.subsector_name || z.name);
+                        const baseSeatColor = subObj ? (subObj.color || z.color) : (s.subsector_color || z.color || '#2563EB');
+                        const effectivePrice = subObj && subObj.price !== undefined && subObj.price !== null
+                            ? (parseFloat(subObj.price) || 0)
+                            : (parseFloat(z.price) || 0);
+
+                        const isSeatSelected = !this.isBuyerPreview && this.selectedSeatZoneId === z.id && this.selectedSeatIds.includes(seatId);
+                        const isBuyerSeatSelected = this.isBuyerPreview && this.buyerPreviewSelectedSeats.some(bs => bs.zoneId === z.id && bs.seatId === seatId);
+
                         const seatG = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+                        seatG.setAttribute('class', 'svg-seat-item');
+                        seatG.setAttribute('data-zone-id', z.id);
+                        seatG.setAttribute('data-seat-id', seatId);
                         seatG.style.cursor = 'pointer';
+
+                        if (isSeatSelected) {
+                            const selRing = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+                            selRing.setAttribute('x', s.x - halfSize - 2.5);
+                            selRing.setAttribute('y', s.y - halfSize - 2.5);
+                            selRing.setAttribute('width', seatSize + 5);
+                            selRing.setAttribute('height', seatSize + 5);
+                            selRing.setAttribute('rx', cornerRadius + 2);
+                            selRing.setAttribute('ry', cornerRadius + 2);
+                            selRing.setAttribute('fill', 'none');
+                            selRing.setAttribute('stroke', '#00F0FF');
+                            selRing.setAttribute('stroke-width', '2');
+                            selRing.setAttribute('stroke-dasharray', '3 2');
+                            seatG.appendChild(selRing);
+                        }
 
                         const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
                         rect.setAttribute('x', s.x - halfSize);
@@ -2226,14 +2446,9 @@
                         rect.setAttribute('height', seatSize);
                         rect.setAttribute('rx', cornerRadius);
                         rect.setAttribute('ry', cornerRadius);
-                        rect.setAttribute('fill', z.color || '#2563EB');
-                        rect.setAttribute('stroke', '#FFFFFF');
-                        rect.setAttribute('stroke-width', strokeW);
-
-                        const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
-                        title.textContent = `${z.name} - Butaca ${s.label || s.number} (S/ ${(parseFloat(z.price) || 0).toFixed(2)})`;
-                        rect.appendChild(title);
-                        seatG.appendChild(rect);
+                        rect.setAttribute('fill', isBuyerSeatSelected ? '#FF5500' : baseSeatColor);
+                        rect.setAttribute('stroke', isSeatSelected ? '#00F0FF' : (isBuyerSeatSelected ? '#FFFFFF' : '#FFFFFF'));
+                        rect.setAttribute('stroke-width', isSeatSelected ? Math.max(2, strokeW + 0.8) : strokeW);
 
                         let displayNum = '';
                         if (s.row !== undefined && s.row !== null && s.row !== '' &&
@@ -2258,6 +2473,52 @@
                             displayNum = String(s.col);
                         } else {
                             displayNum = String(sIdx + 1);
+                        }
+
+                        const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+                        title.textContent = `${effectiveZoneName} - Butaca ${displayNum} (S/ ${effectivePrice.toFixed(2)})`;
+                        rect.appendChild(title);
+                        seatG.appendChild(rect);
+
+                        if (!this.isBuyerPreview) {
+                            seatG.onmousedown = (e) => {
+                                if (this.currentTool === 'polygon' || this.currentTool === 'rect') return;
+                                if (e.button === 0) {
+                                    e.stopPropagation();
+                                    this.hideContextMenu();
+                                    this.hideSeatContextMenu();
+                                    this.toggleSeatSelection(z.id, seatId);
+                                }
+                            };
+                            seatG.oncontextmenu = (e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                this.hideContextMenu();
+                                this.showSeatContextMenu(e, z.id, seatId);
+                            };
+                        } else {
+                            seatG.onmouseenter = (e) => {
+                                const tt = document.getElementById('editorBuyerTooltip');
+                                const ttTitle = document.getElementById('editorBuyerTooltipTitle');
+                                const ttPrice = document.getElementById('editorBuyerTooltipPrice');
+                                const ttHint = document.getElementById('editorBuyerTooltipHint');
+                                if (tt) {
+                                    if (ttTitle) ttTitle.textContent = `${effectiveZoneName} (Butaca ${displayNum})`;
+                                    if (ttPrice) ttPrice.textContent = `S/ ${effectivePrice.toFixed(2)}`;
+                                    if (ttHint) ttHint.textContent = isBuyerSeatSelected ? '🔄 Clic para desmarcar' : '👉 Clic para seleccionar';
+                                    tt.style.display = 'block';
+                                    this.updateBuyerPreviewTooltipPos(e);
+                                }
+                            };
+                            seatG.onmousemove = (e) => this.updateBuyerPreviewTooltipPos(e);
+                            seatG.onmouseleave = () => {
+                                const tt = document.getElementById('editorBuyerTooltip');
+                                if (tt) tt.style.display = 'none';
+                            };
+                            seatG.onclick = (e) => {
+                                e.stopPropagation();
+                                this.toggleBuyerPreviewSeat(z.id, seatId, effectiveZoneName, displayNum, effectivePrice, baseSeatColor);
+                            };
                         }
 
                         let seatFontSize = Math.max(6, Math.min(14, Math.round(seatSize * 0.44)));
@@ -2383,16 +2644,19 @@
                 g.appendChild(textName);
 
                 if (!isStage) {
+                    const hasSubs = Array.isArray(z.subsectors) && z.subsectors.length > 0 && hasSeats;
                     const textPrice = document.createElementNS('http://www.w3.org/2000/svg', 'text');
                     textPrice.setAttribute('x', isSelected ? '4' : '0');
                     textPrice.setAttribute('y', hasSeats ? '9' : '10');
                     textPrice.setAttribute('text-anchor', 'middle');
-                    textPrice.setAttribute('fill', '#10B981');
+                    textPrice.setAttribute('fill', hasSubs ? '#F472B6' : '#10B981');
                     textPrice.setAttribute('font-size', hasSeats ? '8.5' : '9');
                     textPrice.setAttribute('font-weight', '800');
                     textPrice.setAttribute('font-family', 'sans-serif');
                     textPrice.setAttribute('pointer-events', 'none');
-                    textPrice.textContent = z.price > 0 ? `S/ ${(parseFloat(z.price) || 0).toFixed(2)}` : `${z.capacity_type || 'General'}`;
+                    textPrice.textContent = hasSubs
+                        ? `${z.subsectors.length} subsector${z.subsectors.length > 1 ? 'es' : ''}`
+                        : (z.price > 0 ? `S/ ${(parseFloat(z.price) || 0).toFixed(2)}` : `${z.capacity_type || 'General'}`);
                     g.appendChild(textPrice);
                 }
 
@@ -3222,6 +3486,9 @@
                 const btnRemove = document.getElementById('btnRemoveSeats');
                 if (btnRemove) btnRemove.style.display = seatsCount > 0 ? 'block' : 'none';
 
+                const hintBox = document.getElementById('seatSubsectorHintBox');
+                if (hintBox) hintBox.style.display = seatsCount > 0 ? 'block' : 'none';
+
                 // Restaurar configuración de filas y asientos para la zona seleccionada
                 const rowsInput = document.getElementById('seatGenRows');
                 const colsInput = document.getElementById('seatGenCols');
@@ -3237,6 +3504,14 @@
                     const uniqueCols = new Set(z.seats.map(s => s.col).filter(Boolean));
                     if (uniqueRows.size > 0) savedRows = uniqueRows.size;
                     if (uniqueCols.size > 0) savedCols = uniqueCols.size;
+                    if (!savedRows) {
+                        const uniqueY = new Set(z.seats.map(s => Math.round(s.y || 0)));
+                        if (uniqueY.size > 0) savedRows = uniqueY.size;
+                    }
+                    if (!savedCols) {
+                        const uniqueX = new Set(z.seats.map(s => Math.round(s.x || 0)));
+                        if (uniqueX.size > 0) savedCols = uniqueX.size;
+                    }
                     z.seat_rows = savedRows;
                     z.seat_cols = savedCols;
                     z.rows = savedRows;
@@ -3250,14 +3525,24 @@
                     colsInput.value = savedCols || 10;
                 }
 
+                let effRowType = z.seat_row_type || z.row_type || null;
+                let effColType = z.seat_col_type || z.col_type || null;
+                if (!effRowType && Array.isArray(z.seats) && z.seats.length > 0) {
+                    if (z.seats.every(s => s.row === '' || s.row === null || s.row === undefined)) {
+                        effRowType = 'none';
+                        if (!effColType) effColType = 'sequential';
+                    }
+                }
+
                 if (rowTypeSelect) {
-                    rowTypeSelect.value = z.seat_row_type || z.row_type || 'letters';
+                    rowTypeSelect.value = effRowType || 'letters';
                 }
                 if (colTypeSelect) {
-                    colTypeSelect.value = z.seat_col_type || z.col_type || 'numbers';
+                    colTypeSelect.value = effColType || 'numbers';
                 }
 
                 this.updateSeatNomenclaturePreview();
+                this.renderInspectorSubsectors(z);
             }
         },
 
@@ -3329,10 +3614,13 @@
 
                 const isStage = this.isStageZone(z);
                 const hasSeats = !isStage && Array.isArray(z.seats) && z.seats.length > 0;
+                const subCount = (!isStage && Array.isArray(z.subsectors)) ? z.subsectors.filter(sb => Array.isArray(z.seats) && z.seats.some(s => s.subsector_id === sb.id)).length : 0;
 
                 let subtitleHtml = '';
                 if (isStage) {
                     subtitleHtml = '<span style="color: #94A3B8; font-size: 0.7rem; display: block; margin-top: 2px;">🎪 Área Estructural (Sin aforo)</span>';
+                } else if (subCount > 0) {
+                    subtitleHtml = `<span style="color: #F472B6; font-size: 0.7rem; display: block; margin-top: 2px; font-weight: 700;">🎨 ${subCount} subsector${subCount > 1 ? 'es' : ''} • Base S/ ${(parseFloat(z.price) || 0).toFixed(2)}</span>`;
                 } else {
                     subtitleHtml = `<span style="color: #94A3B8; font-size: 0.7rem; display: block; margin-top: 2px;">S/ ${(parseFloat(z.price) || 0).toFixed(2)}</span>`;
                 }
@@ -3345,6 +3633,7 @@
                                 <strong style="color: #FFFFFF; font-size: 0.825rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 155px;">${z.name}</strong>
                                 ${isStage ? '<span style="font-size: 0.625rem; background: rgba(56,189,248,0.2); color: #38BDF8; padding: 1px 5px; border-radius: 4px; font-weight: 800;">🎪 Escenario</span>' : ''}
                                 ${hasSeats ? '<span style="font-size: 0.625rem; background: rgba(16,185,129,0.2); color: #10B981; padding: 1px 5px; border-radius: 4px; font-weight: 800;">🪑 ' + z.seats.length + ' butacas</span>' : ''}
+                                ${subCount > 0 ? '<span style="font-size: 0.625rem; background: rgba(236,72,153,0.2); color: #F472B6; padding: 1px 5px; border-radius: 4px; font-weight: 800;">🎨 ' + subCount + ' sub</span>' : ''}
                                 ${(!isStage && z.presale_enabled) ? '<span style="font-size: 0.625rem; background: rgba(255,85,0,0.2); color: #FF5500; padding: 1px 4px; border-radius: 4px; font-weight: 800;">🔥 Preventa</span>' : ''}
                             </div>
                             ${subtitleHtml}
@@ -3583,8 +3872,16 @@
         },
 
         onViewportMouseDown: function(e) {
+            if (e.target.closest('#seatSelectionActionBar') || e.target.closest('#buyerPreviewOverlay') || e.target.closest('#seatContextMenu') || e.target.closest('#zoneContextMenu')) return;
+
+            if (!this.isBuyerPreview && e.button === 0 && (this.currentTool === 'select_seats' || (e.shiftKey && this.currentTool === 'select'))) {
+                e.preventDefault();
+                this.startSeatMarqueeSelection(e);
+                return;
+            }
+
             if (e.target.tagName === 'rect' || e.target.tagName === 'polygon' || e.target.tagName === 'circle' || e.target.tagName === 'line' || e.target.tagName === 'text' || e.target.closest('#svgHandlesGroup') || e.target.closest('#svgLabelsGroup') || e.target.closest('#svgZonesGroup')) return;
-            if (this.currentTool !== 'select') return;
+            if (this.currentTool !== 'select' && !this.isBuyerPreview) return;
 
             this.selectedPointIdx = null;
             this.renderSvgHandles();
@@ -3621,12 +3918,572 @@
 
         toggleBuyerPreview: function() {
             this.isBuyerPreview = !this.isBuyerPreview;
+            this.buyerPreviewSelectedSeats = [];
+            const tt = document.getElementById('editorBuyerTooltip');
+            if (tt) tt.style.display = 'none';
             const btn = document.getElementById('btnBuyerPreviewToggle');
             if (btn) {
                 btn.style.background = this.isBuyerPreview ? '#06B6D4' : 'rgba(6, 182, 212, 0.15)';
                 btn.style.color = this.isBuyerPreview ? '#000000' : '#06B6D4';
             }
             this.render();
+        },
+
+        // =========================================================================
+        // SELECCIÓN DE BUTACAS & CREACIÓN DE SUBSECTORES EN LIENZO
+        // =========================================================================
+        toggleSeatSelection: function(zoneId, seatId) {
+            if (this.selectedZoneId !== zoneId) {
+                this.selectedZoneId = zoneId;
+                this.selectedPointIdx = null;
+            }
+            if (this.selectedSeatZoneId !== zoneId) {
+                this.selectedSeatZoneId = zoneId;
+                this.selectedSeatIds = [];
+            }
+            const idx = this.selectedSeatIds.indexOf(seatId);
+            if (idx === -1) {
+                this.selectedSeatIds.push(seatId);
+            } else {
+                this.selectedSeatIds.splice(idx, 1);
+            }
+            if (this.selectedSeatIds.length === 0) {
+                this.selectedSeatZoneId = null;
+            }
+            this.render();
+        },
+
+        clearSeatSelection: function(skipRender = false) {
+            this.selectedSeatIds = [];
+            this.selectedSeatZoneId = null;
+            if (!skipRender) {
+                this.render();
+            } else {
+                this.updateSeatSelectionBar();
+            }
+        },
+
+        startSeatMarqueeSelection: function(e) {
+            const startCoords = this.getSvgCoordinates(e);
+            this.isMarqueeSelecting = true;
+            this.marqueeStart = startCoords;
+            const marqueeGroup = document.getElementById('svgMarqueeSelectGroup');
+
+            const drawRect = (x1, y1, x2, y2) => {
+                if (!marqueeGroup) return;
+                const rx = Math.min(x1, x2);
+                const ry = Math.min(y1, y2);
+                const rw = Math.abs(x2 - x1);
+                const rh = Math.abs(y2 - y1);
+                marqueeGroup.innerHTML = `<rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" fill="rgba(0, 240, 255, 0.14)" stroke="#00F0FF" stroke-width="${(1.5 / this.zoom).toFixed(2)}" stroke-dasharray="4 3" rx="3"/>`;
+            };
+
+            const onMouseMove = (ev) => {
+                if (!this.isMarqueeSelecting) return;
+                const cur = this.getSvgCoordinates(ev);
+                drawRect(startCoords.x, startCoords.y, cur.x, cur.y);
+            };
+
+            const onMouseUp = (ev) => {
+                this.isMarqueeSelecting = false;
+                if (marqueeGroup) marqueeGroup.innerHTML = '';
+                window.removeEventListener('mousemove', onMouseMove);
+                window.removeEventListener('mouseup', onMouseUp);
+
+                const endCoords = this.getSvgCoordinates(ev);
+                const minX = Math.min(startCoords.x, endCoords.x);
+                const maxX = Math.max(startCoords.x, endCoords.x);
+                const minY = Math.min(startCoords.y, endCoords.y);
+                const maxY = Math.max(startCoords.y, endCoords.y);
+
+                if (maxX - minX < 4 && maxY - minY < 4) {
+                    return;
+                }
+
+                // Determinar en qué zona caen las butacas marcadas (priorizar zona activa o primera zona con seats dentro)
+                const candidateZones = [];
+                const activeZ = this.getSelectedZone();
+                if (activeZ && Array.isArray(activeZ.seats) && activeZ.seats.length > 0) {
+                    candidateZones.push(activeZ);
+                }
+                (this.zones || []).forEach(z => {
+                    if ((!activeZ || z.id !== activeZ.id) && Array.isArray(z.seats) && z.seats.length > 0) {
+                        candidateZones.push(z);
+                    }
+                });
+
+                let matchedZone = null;
+                let matchedIds = [];
+
+                for (const cz of candidateZones) {
+                    const hits = [];
+                    cz.seats.forEach((s, sIdx) => {
+                        const sid = s.id || `${cz.id}_idx_${sIdx}`;
+                        if (!s.id) s.id = sid;
+                        if (s.x >= minX && s.x <= maxX && s.y >= minY && s.y <= maxY) {
+                            hits.push(sid);
+                        }
+                    });
+                    if (hits.length > 0) {
+                        matchedZone = cz;
+                        matchedIds = hits;
+                        break;
+                    }
+                }
+
+                if (matchedZone && matchedIds.length > 0) {
+                    this.selectedZoneId = matchedZone.id;
+                    if (this.selectedSeatZoneId !== matchedZone.id) {
+                        this.selectedSeatZoneId = matchedZone.id;
+                        this.selectedSeatIds = [];
+                    }
+                    matchedIds.forEach(sid => {
+                        if (!this.selectedSeatIds.includes(sid)) {
+                            this.selectedSeatIds.push(sid);
+                        }
+                    });
+                    this.render();
+                }
+            };
+
+            window.addEventListener('mousemove', onMouseMove);
+            window.addEventListener('mouseup', onMouseUp);
+        },
+
+        updateSeatSelectionBar: function() {
+            const bar = document.getElementById('seatSelectionActionBar');
+            const countEl = document.getElementById('seatSelectionCountText');
+            const removeSubBtn = document.getElementById('btnRemoveSeatsFromSubsector');
+            if (!bar) return;
+
+            if (this.isBuyerPreview || !this.selectedSeatIds || this.selectedSeatIds.length === 0 || !this.selectedSeatZoneId) {
+                bar.style.display = 'none';
+                return;
+            }
+
+            const z = this.zones.find(item => item.id === this.selectedSeatZoneId);
+            if (!z || !Array.isArray(z.seats)) {
+                bar.style.display = 'none';
+                return;
+            }
+
+            const hasSubAssigned = z.seats.some(s => this.selectedSeatIds.includes(s.id) && !!s.subsector_id);
+            if (countEl) countEl.textContent = this.selectedSeatIds.length;
+            if (removeSubBtn) removeSubBtn.style.display = hasSubAssigned ? 'inline-flex' : 'none';
+            bar.style.display = 'flex';
+        },
+
+        showSeatContextMenu: function(e, zoneId, seatId) {
+            if (this.selectedSeatZoneId !== zoneId) {
+                this.selectedSeatZoneId = zoneId;
+                this.selectedSeatIds = [seatId];
+            } else if (!this.selectedSeatIds.includes(seatId)) {
+                this.selectedSeatIds.push(seatId);
+            }
+            this.selectedZoneId = zoneId;
+            this.render();
+
+            const z = this.zones.find(item => item.id === zoneId);
+            const menu = document.getElementById('seatContextMenu');
+            if (!z || !menu) return;
+
+            const titleEl = document.getElementById('seatCtxTitle');
+            const subEl = document.getElementById('seatCtxSubtitle');
+            const existingContainer = document.getElementById('seatCtxExistingSubsectors');
+            const removeBtn = document.getElementById('seatCtxRemoveSubBtn');
+
+            if (titleEl) titleEl.textContent = `${this.selectedSeatIds.length} BUTACA(S) EN "${z.name}"`;
+            if (subEl) subEl.textContent = 'Agrupar sin perder el correlativo';
+
+            if (existingContainer) {
+                existingContainer.innerHTML = '';
+                const subs = Array.isArray(z.subsectors) ? z.subsectors : [];
+                subs.forEach(sub => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'ctx-menu-item';
+                    btn.innerHTML = `<span style="width: 10px; height: 10px; border-radius: 3px; background: ${sub.color || '#EC4899'}; display: inline-block;"></span> <strong>Mover a "${sub.name}"</strong>`;
+                    btn.onclick = () => {
+                        this.hideSeatContextMenu();
+                        this.assignSeatsToSubsector(z.id, this.selectedSeatIds, sub.id);
+                    };
+                    existingContainer.appendChild(btn);
+                });
+            }
+
+            const hasSubAssigned = z.seats.some(s => this.selectedSeatIds.includes(s.id) && !!s.subsector_id);
+            if (removeBtn) removeBtn.style.display = hasSubAssigned ? 'flex' : 'none';
+
+            menu.style.display = 'block';
+            let x = e.clientX;
+            let y = e.clientY;
+            if (x + 255 > window.innerWidth) x = window.innerWidth - 265;
+            if (y + 240 > window.innerHeight) y = window.innerHeight - 250;
+            menu.style.left = `${x}px`;
+            menu.style.top = `${y}px`;
+        },
+
+        hideSeatContextMenu: function() {
+            const menu = document.getElementById('seatContextMenu');
+            if (menu) menu.style.display = 'none';
+        },
+
+        openSubsectorModal: function(editSubId = null) {
+            this.hideSeatContextMenu();
+            const z = editSubId ? this.getSelectedZone() : (this.zones.find(item => item.id === this.selectedSeatZoneId) || this.getSelectedZone());
+            if (!z) return;
+
+            if (!editSubId && (!this.selectedSeatIds || this.selectedSeatIds.length === 0)) {
+                alert('Selecciona primero al menos una butaca en el lienzo.');
+                return;
+            }
+
+            const overlay = document.getElementById('subsectorModalOverlay');
+            const editIdEl = document.getElementById('subsectorEditId');
+            const titleEl = document.getElementById('subsectorModalTitle');
+            const subEl = document.getElementById('subsectorModalSubtitle');
+            const targetBox = document.getElementById('subsectorTargetModeBox');
+            const targetSel = document.getElementById('subsectorTargetSelect');
+            const nameInput = document.getElementById('subsectorNameInput');
+            const priceInput = document.getElementById('subsectorPriceInput');
+            const colorInput = document.getElementById('subsectorColorInput');
+            const colorHex = document.getElementById('subsectorColorHex');
+            const fieldsGroup = document.getElementById('subsectorFieldsGroup');
+
+            if (!overlay) return;
+
+            const existingSubs = Array.isArray(z.subsectors) ? z.subsectors : [];
+            const editSub = editSubId ? existingSubs.find(sb => sb.id === editSubId) : null;
+
+            if (editIdEl) editIdEl.value = editSub ? editSub.id : '';
+
+            if (editSub) {
+                if (titleEl) titleEl.textContent = `✏️ Editar Subsector "${editSub.name}"`;
+                if (subEl) subEl.textContent = `Sector base: ${z.name}`;
+                if (targetBox) targetBox.style.display = 'none';
+                if (fieldsGroup) fieldsGroup.style.display = 'flex';
+                if (nameInput) nameInput.value = editSub.name || '';
+                if (priceInput) priceInput.value = (parseFloat(editSub.price ?? z.price) || 0).toFixed(2);
+                const c = editSub.color || '#EC4899';
+                if (colorInput) colorInput.value = c;
+                if (colorHex) colorHex.textContent = c.toUpperCase();
+            } else {
+                if (titleEl) titleEl.textContent = `🎨 Crear Subsector (${this.selectedSeatIds.length} butacas)`;
+                if (subEl) subEl.textContent = `Sector base: ${z.name} • Conserva el correlativo intacto`;
+
+                if (targetBox && targetSel) {
+                    if (existingSubs.length > 0) {
+                        targetSel.innerHTML = '<option value="__new__">✨ Crear un nuevo subsector</option>';
+                        existingSubs.forEach(sb => {
+                            targetSel.innerHTML += `<option value="${sb.id}">➕ Agregar a "${sb.name}" (S/ ${(parseFloat(sb.price) || 0).toFixed(2)})</option>`;
+                        });
+                        targetSel.value = '__new__';
+                        targetBox.style.display = 'block';
+                    } else {
+                        targetBox.style.display = 'none';
+                    }
+                }
+                if (fieldsGroup) fieldsGroup.style.display = 'flex';
+                if (nameInput) nameInput.value = `${z.name} CENTRAL`;
+                if (priceInput) priceInput.value = (parseFloat(z.price) || 50).toFixed(2);
+
+                const palette = ['#EC4899', '#06B6D4', '#3B82F6', '#10B981', '#8B5CF6', '#F59E0B'];
+                const nextColor = palette[existingSubs.length % palette.length];
+                if (colorInput) colorInput.value = nextColor;
+                if (colorHex) colorHex.textContent = nextColor.toUpperCase();
+            }
+
+            overlay.style.display = 'flex';
+            setTimeout(() => { if (nameInput) { nameInput.focus(); nameInput.select(); } }, 50);
+        },
+
+        closeSubsectorModal: function() {
+            const overlay = document.getElementById('subsectorModalOverlay');
+            if (overlay) overlay.style.display = 'none';
+        },
+
+        onSubsectorTargetModeChange: function() {
+            const targetSel = document.getElementById('subsectorTargetSelect');
+            const fieldsGroup = document.getElementById('subsectorFieldsGroup');
+            if (!targetSel || !fieldsGroup) return;
+            fieldsGroup.style.display = (targetSel.value === '__new__') ? 'flex' : 'none';
+        },
+
+        applySubsectorNameSuffix: function(suffix) {
+            const z = this.zones.find(item => item.id === this.selectedSeatZoneId) || this.getSelectedZone();
+            const nameInput = document.getElementById('subsectorNameInput');
+            if (!nameInput) return;
+            const base = z && z.name ? z.name.trim() : 'SECTOR';
+            nameInput.value = `${base} ${suffix}`.trim();
+        },
+
+        setSubsectorModalColor: function(hex) {
+            const colorInput = document.getElementById('subsectorColorInput');
+            const colorHex = document.getElementById('subsectorColorHex');
+            if (colorInput) colorInput.value = hex;
+            if (colorHex) colorHex.textContent = hex.toUpperCase();
+        },
+
+        saveSubsectorModal: function() {
+            const editId = document.getElementById('subsectorEditId')?.value || '';
+            const z = editId ? this.getSelectedZone() : (this.zones.find(item => item.id === this.selectedSeatZoneId) || this.getSelectedZone());
+            if (!z) return;
+
+            if (!Array.isArray(z.subsectors)) z.subsectors = [];
+
+            const targetBox = document.getElementById('subsectorTargetModeBox');
+            const targetSel = document.getElementById('subsectorTargetSelect');
+            if (!editId && targetBox && targetBox.style.display !== 'none' && targetSel && targetSel.value !== '__new__') {
+                this.assignSeatsToSubsector(z.id, this.selectedSeatIds, targetSel.value);
+                this.closeSubsectorModal();
+                return;
+            }
+
+            const rawName = (document.getElementById('subsectorNameInput')?.value || '').trim();
+            if (!rawName) {
+                alert('Ingresa un nombre para el subsector.');
+                return;
+            }
+            const price = parseFloat(document.getElementById('subsectorPriceInput')?.value) || 0;
+            const color = document.getElementById('subsectorColorInput')?.value || '#EC4899';
+
+            if (editId) {
+                const sub = z.subsectors.find(sb => sb.id === editId);
+                if (sub) {
+                    sub.name = rawName;
+                    sub.price = price;
+                    sub.color = color;
+                    (z.seats || []).forEach(s => {
+                        if (s.subsector_id === editId) {
+                            s.subsector_name = rawName;
+                            s.subsector_color = color;
+                        }
+                    });
+                }
+                this.closeSubsectorModal();
+                this.render();
+                this.syncToStandardTable();
+                return;
+            }
+
+            // Verificar si ya existe un subsector con exactamente el mismo nombre
+            let sub = z.subsectors.find(sb => sb.name.trim().toLowerCase() === rawName.toLowerCase());
+            if (!sub) {
+                sub = {
+                    id: 'sub_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+                    name: rawName,
+                    price: price,
+                    color: color,
+                    capacity: 0
+                };
+                z.subsectors.push(sub);
+            } else {
+                sub.price = price;
+                sub.color = color;
+            }
+
+            this.closeSubsectorModal();
+            this.assignSeatsToSubsector(z.id, this.selectedSeatIds, sub.id);
+        },
+
+        assignSeatsToSubsector: function(zoneId, seatIds, subId) {
+            const z = this.zones.find(item => item.id === zoneId);
+            if (!z || !Array.isArray(z.subsectors) || !Array.isArray(z.seats)) return;
+            const sub = z.subsectors.find(sb => sb.id === subId);
+            if (!sub) return;
+
+            z.seats.forEach(s => {
+                if (seatIds.includes(s.id)) {
+                    s.subsector_id = sub.id;
+                    s.subsector_name = sub.name;
+                    s.subsector_color = sub.color;
+                }
+            });
+
+            this.cleanupEmptySubsectors(z);
+            this.selectedSeatIds = [];
+            this.selectedSeatZoneId = null;
+            this.render();
+            this.syncToStandardTable();
+        },
+
+        removeSelectedSeatsFromSubsector: function() {
+            this.hideSeatContextMenu();
+            const z = this.zones.find(item => item.id === this.selectedSeatZoneId);
+            if (!z || !Array.isArray(z.seats)) return;
+
+            z.seats.forEach(s => {
+                if (this.selectedSeatIds.includes(s.id)) {
+                    delete s.subsector_id;
+                    delete s.subsector_name;
+                    delete s.subsector_color;
+                }
+            });
+
+            this.cleanupEmptySubsectors(z);
+            this.selectedSeatIds = [];
+            this.selectedSeatZoneId = null;
+            this.render();
+            this.syncToStandardTable();
+        },
+
+        cleanupEmptySubsectors: function(z) {
+            if (!z || !Array.isArray(z.subsectors)) return;
+            z.subsectors = z.subsectors.filter(sub => {
+                const count = (z.seats || []).filter(s => s.subsector_id === sub.id).length;
+                sub.capacity = count;
+                return count > 0;
+            });
+        },
+
+        selectSubsectorSeats: function(subId) {
+            const z = this.getSelectedZone();
+            if (!z || !Array.isArray(z.seats)) return;
+            const ids = z.seats.filter(s => s.subsector_id === subId).map(s => s.id).filter(Boolean);
+            if (ids.length === 0) return;
+            this.selectedSeatZoneId = z.id;
+            this.selectedSeatIds = ids;
+            this.render();
+        },
+
+        deleteSubsector: function(subId) {
+            const z = this.getSelectedZone();
+            if (!z || !Array.isArray(z.subsectors)) return;
+            const sub = z.subsectors.find(sb => sb.id === subId);
+            if (!sub) return;
+            if (!confirm(`¿Quitar el subsector "${sub.name}"? Sus butacas volverán al sector base "${z.name}" manteniendo su numeración.`)) {
+                return;
+            }
+            (z.seats || []).forEach(s => {
+                if (s.subsector_id === subId) {
+                    delete s.subsector_id;
+                    delete s.subsector_name;
+                    delete s.subsector_color;
+                }
+            });
+            z.subsectors = z.subsectors.filter(sb => sb.id !== subId);
+            this.render();
+            this.syncToStandardTable();
+        },
+
+        renderInspectorSubsectors: function(z) {
+            const box = document.getElementById('inspectorSubsectorsBox');
+            const listEl = document.getElementById('inspectorSubsectorsList');
+            const countBadge = document.getElementById('inspectorSubsectorsCount');
+            if (!box || !listEl) return;
+
+            const subs = Array.isArray(z.subsectors) ? z.subsectors : [];
+            const seats = Array.isArray(z.seats) ? z.seats : [];
+            const activeSubs = subs.filter(sb => seats.some(s => s.subsector_id === sb.id));
+
+            if (activeSubs.length === 0 || seats.length === 0) {
+                box.style.display = 'none';
+                return;
+            }
+
+            box.style.display = 'block';
+            if (countBadge) countBadge.textContent = activeSubs.length;
+            listEl.innerHTML = '';
+
+            const assignedCount = seats.filter(s => !!s.subsector_id && activeSubs.some(sb => sb.id === s.subsector_id)).length;
+            const baseRemaining = seats.length - assignedCount;
+
+            if (baseRemaining > 0) {
+                const baseRow = document.createElement('div');
+                baseRow.style.cssText = 'display: flex; align-items: center; justify-content: space-between; background: rgba(255,255,255,0.03); border: 1px dashed rgba(255,255,255,0.14); border-radius: 8px; padding: 0.4rem 0.55rem;';
+                baseRow.innerHTML = `
+                    <div style="display: flex; align-items: center; gap: 0.45rem; min-width: 0;">
+                        <span style="width: 11px; height: 11px; border-radius: 3px; background: ${z.color}; flex-shrink: 0;"></span>
+                        <div style="min-width: 0;">
+                            <div style="font-size: 0.74rem; font-weight: 800; color: #E2E8F0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${z.name} (Sin subsector)</div>
+                            <div style="font-size: 0.65rem; color: #94A3B8;">${baseRemaining} butacas • S/ ${(parseFloat(z.price) || 0).toFixed(2)}</div>
+                        </div>
+                    </div>
+                `;
+                listEl.appendChild(baseRow);
+            }
+
+            activeSubs.forEach(sub => {
+                const subSeatsCount = seats.filter(s => s.subsector_id === sub.id).length;
+                const row = document.createElement('div');
+                row.style.cssText = 'display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; padding: 0.42rem 0.55rem;';
+                row.innerHTML = `
+                    <div style="display: flex; align-items: center; gap: 0.45rem; min-width: 0; flex: 1;">
+                        <span style="width: 12px; height: 12px; border-radius: 3px; background: ${sub.color || z.color}; flex-shrink: 0;"></span>
+                        <div style="min-width: 0;">
+                            <div style="font-size: 0.75rem; font-weight: 800; color: #FFFFFF; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${sub.name}</div>
+                            <div style="font-size: 0.66rem; color: #10B981; font-weight: 700;">${subSeatsCount} butacas • S/ ${(parseFloat(sub.price ?? z.price) || 0).toFixed(2)}</div>
+                        </div>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 0.25rem; flex-shrink: 0;">
+                        <button type="button" onclick="SeatMapEditor.selectSubsectorSeats('${sub.id}')" title="Seleccionar butacas en el lienzo" style="background: rgba(6,182,212,0.15); border: 1px solid rgba(6,182,212,0.4); color: #22D3EE; border-radius: 6px; padding: 2px 5px; font-size: 0.7rem; cursor: pointer;">🎯</button>
+                        <button type="button" onclick="SeatMapEditor.openSubsectorModal('${sub.id}')" title="Editar subsector" style="background: rgba(59,130,246,0.15); border: 1px solid rgba(59,130,246,0.4); color: #60A5FA; border-radius: 6px; padding: 2px 5px; font-size: 0.7rem; cursor: pointer;">✏️</button>
+                        <button type="button" onclick="SeatMapEditor.deleteSubsector('${sub.id}')" title="Quitar subsector" style="background: rgba(239,68,68,0.15); border: 1px solid rgba(239,68,68,0.4); color: #F87171; border-radius: 6px; padding: 2px 5px; font-size: 0.7rem; cursor: pointer;">🗑️</button>
+                    </div>
+                `;
+                listEl.appendChild(row);
+            });
+        },
+
+        toggleBuyerPreviewSeat: function(zoneId, seatId, zoneName, seatLabel, price, color) {
+            const idx = this.buyerPreviewSelectedSeats.findIndex(bs => bs.zoneId === zoneId && bs.seatId === seatId);
+            if (idx === -1) {
+                this.buyerPreviewSelectedSeats.push({ zoneId, seatId, zoneName, seatLabel, price, color });
+            } else {
+                this.buyerPreviewSelectedSeats.splice(idx, 1);
+            }
+            this.render();
+        },
+
+        updateBuyerPreviewTooltipPos: function(e) {
+            const tt = document.getElementById('editorBuyerTooltip');
+            const vp = document.getElementById('seatMapViewport');
+            if (!tt || !vp) return;
+            const rect = vp.getBoundingClientRect();
+            tt.style.left = `${e.clientX - rect.left}px`;
+            tt.style.top = `${e.clientY - rect.top}px`;
+        },
+
+        renderBuyerPreviewOverlay: function() {
+            const overlay = document.getElementById('buyerPreviewOverlay');
+            const legendList = document.getElementById('buyerPreviewLegendList');
+            const simCart = document.getElementById('buyerPreviewSimCart');
+            if (!overlay || !legendList) return;
+
+            if (!this.isBuyerPreview) {
+                overlay.style.display = 'none';
+                return;
+            }
+
+            overlay.style.display = 'block';
+            const sellables = this.getSellableZones();
+            if (sellables.length === 0) {
+                legendList.innerHTML = '<span style="font-size: 0.72rem; color: #94A3B8;">No hay zonas comerciales configuradas.</span>';
+            } else {
+                legendList.innerHTML = sellables.map(sz => {
+                    const c = sz.color || '#FF5500';
+                    const p = (parseFloat(sz.price) || 0).toFixed(2);
+                    const cap = parseInt(sz.capacity) || 0;
+                    return `<span style="display: inline-flex; align-items: center; gap: 0.35rem; background: rgba(255,255,255,0.06); border: 1px solid ${c}88; border-radius: 8px; padding: 3px 8px; font-size: 0.72rem; color: #FFFFFF; font-weight: 700;">
+                        <span style="width: 10px; height: 10px; border-radius: 3px; background: ${c}; display: inline-block;"></span>
+                        <span>${sz.name}</span>
+                        <span style="color: #94A3B8; font-weight: 600;">(${cap})</span>
+                        <span style="color: #10B981; font-weight: 900;">S/ ${p}</span>
+                    </span>`;
+                }).join('');
+            }
+
+            if (simCart) {
+                const count = this.buyerPreviewSelectedSeats.length;
+                if (count === 0) {
+                    simCart.innerHTML = '<span style="color: #94A3B8;">Haz clic en cualquier butaca para simular compra</span>';
+                } else {
+                    const total = this.buyerPreviewSelectedSeats.reduce((acc, s) => acc + (parseFloat(s.price) || 0), 0);
+                    const labels = this.buyerPreviewSelectedSeats.map(s => `${s.zoneName} #${s.seatLabel}`).slice(0, 3).join(', ') + (count > 3 ? ` +${count - 3}` : '');
+                    simCart.innerHTML = `<span>🪑 ${count} (${labels}) • Total: S/ ${total.toFixed(2)}</span>
+                        <button type="button" onclick="SeatMapEditor.buyerPreviewSelectedSeats = []; SeatMapEditor.render();" style="background: rgba(239,68,68,0.2); border: 1px solid rgba(239,68,68,0.4); color: #F87171; border-radius: 6px; padding: 1px 6px; font-size: 0.68rem; cursor: pointer;">Limpiar</button>`;
+                }
+            }
         },
 
         setReferenceImage: function(url) {

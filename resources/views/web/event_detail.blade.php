@@ -268,9 +268,9 @@
                         <div class="ticket-type-row" 
                              data-zone-name="{{ $ticket['name'] }}"
                              data-price="{{ $ticket['price'] }}"
-                             data-regular-price="{{ $ticket['regular_price'] }}"
-                             data-is-presale="{{ $ticket['is_presale_active'] ? 'true' : 'false' }}"
-                             data-presale-discount="{{ $ticket['presale_discount'] }}"
+                             data-regular-price="{{ $ticket['regular_price'] ?? $ticket['price'] }}"
+                             data-is-presale="{{ !empty($ticket['is_presale_active']) ? 'true' : 'false' }}"
+                             data-presale-discount="{{ $ticket['presale_discount'] ?? 0 }}"
                              data-has-campaign="{{ $hasCamp ? 'true' : 'false' }}"
                              data-available="{{ $isAvail ? 'true' : 'false' }}"
                              data-digital-disabled="{{ $isDigitalDisabled ? 'true' : 'false' }}"
@@ -293,11 +293,11 @@
                                         @endif
                                     @elseif($hasCamp)
                                         <span style="background: {{ $ticket['campaign_color'] ?? '#FF5500' }}; color: #FFFFFF; font-size: 0.725rem; font-weight: 900; padding: 2px 8px; border-radius: 6px; box-shadow: 0 2px 6px rgba(0,0,0,0.2); text-transform: uppercase; letter-spacing: 0.5px;">
-                                            {{ $ticket['campaign_badge'] }}
+                                            {{ $ticket['campaign_badge'] ?? 'OFERTA' }}
                                         </span>
-                                    @elseif($ticket['is_presale_active'])
+                                    @elseif(!empty($ticket['is_presale_active']))
                                         <span style="background: linear-gradient(135deg, #FF5500, #FF1E3C); color: #FFFFFF; font-size: 0.725rem; font-weight: 900; padding: 2px 8px; border-radius: 6px; box-shadow: 0 2px 6px rgba(255,85,0,0.3); text-transform: uppercase; letter-spacing: 0.5px;">
-                                            🔥 PREVENTA -{{ $ticket['presale_discount'] }}%
+                                            🔥 PREVENTA -{{ $ticket['presale_discount'] ?? 0 }}%
                                         </span>
                                     @endif
                                 </div>
@@ -315,15 +315,15 @@
                                 @elseif($hasCamp)
                                     <div style="display: flex; align-items: baseline; gap: 0.5rem; margin-top: 0.35rem;">
                                         <span class="ticket-price" style="font-size: 1.25rem; font-weight: 900; color: var(--color-primary-orange);">S/ {{ number_format($ticket['price'], 2) }}</span>
-                                        <span style="font-size: 0.9rem; color: #94A3B8; text-decoration: line-through; font-weight: 600;">S/ {{ number_format($ticket['effective_price'] ?? $ticket['regular_price'], 2) }}</span>
+                                        <span style="font-size: 0.9rem; color: #94A3B8; text-decoration: line-through; font-weight: 600;">S/ {{ number_format($ticket['effective_price'] ?? $ticket['regular_price'] ?? $ticket['price'], 2) }}</span>
                                     </div>
-                                @elseif($ticket['is_presale_active'])
+                                @elseif(!empty($ticket['is_presale_active']))
                                     <div style="font-size: 0.775rem; color: #E11D48; font-weight: 700; margin-top: 0.25rem; display: flex; align-items: center; gap: 0.35rem;">
                                         <span>⏳ Válido {{ !empty($ticket['presale_end_date']) ? 'hasta el ' . \Carbon\Carbon::parse($ticket['presale_end_date'])->format('d/m/Y') : '' }} o hasta agotar stock{{ !empty($ticket['presale_stock']) ? ' (' . $ticket['presale_stock'] . ' cupos)' : '' }}</span>
                                     </div>
                                     <div style="display: flex; align-items: baseline; gap: 0.5rem; margin-top: 0.25rem;">
                                         <span class="ticket-price" style="font-size: 1.25rem; font-weight: 900; color: var(--color-primary-orange);">S/ {{ number_format($ticket['price'], 2) }}</span>
-                                        <span style="font-size: 0.9rem; color: #94A3B8; text-decoration: line-through; font-weight: 600;">S/ {{ number_format($ticket['regular_price'], 2) }}</span>
+                                        <span style="font-size: 0.9rem; color: #94A3B8; text-decoration: line-through; font-weight: 600;">S/ {{ number_format($ticket['regular_price'] ?? $ticket['price'], 2) }}</span>
                                     </div>
                                 @else
                                     <span class="ticket-price" style="font-size: 1.2rem; font-weight: 900; color: var(--color-primary-orange); margin-top: 0.2rem; display: block;">S/ {{ number_format($ticket['price'], 2) }}</span>
@@ -575,14 +575,14 @@
                                     <div class="ticket-type-row" 
                                          data-zone-name="{{ $ticket['name'] }}"
                                          data-price="{{ $ticket['price'] }}"
-                                         data-regular-price="{{ $ticket['regular_price'] }}"
-                                         data-is-presale="{{ $ticket['is_presale_active'] ? 'true' : 'false' }}"
-                                         data-presale-discount="{{ $ticket['presale_discount'] }}"
+                                         data-regular-price="{{ $ticket['regular_price'] ?? $ticket['price'] }}"
+                                         data-is-presale="{{ !empty($ticket['is_presale_active']) ? 'true' : 'false' }}"
+                                         data-presale-discount="{{ $ticket['presale_discount'] ?? 0 }}"
                                          data-has-campaign="{{ $hasCamp ? 'true' : 'false' }}"
                                          data-is-courtesy="{{ $isCourtesy ? 'true' : 'false' }}"
                                          data-max-quantity="{{ $maxQty }}"
                                          data-available="{{ $isAvail ? 'true' : 'false' }}"
-                                         style="{{ $isCourtesy ? 'border: 1.5px solid #10B981; background: rgba(16,185,129,0.04);' : ($hasCamp ? 'border: 1.5px solid ' . ($ticket['campaign_color'] ?? '#FF5500') . ';' : ($ticket['is_presale_active'] && $isAvail ? 'border-color: rgba(255, 85, 0, 0.4);' : '')) }} {{ !$isAvail ? 'opacity: 0.6; background: rgba(255,255,255,0.02);' : '' }}">
+                                         style="{{ $isCourtesy ? 'border: 1.5px solid #10B981; background: rgba(16,185,129,0.04);' : ($hasCamp ? 'border: 1.5px solid ' . ($ticket['campaign_color'] ?? '#FF5500') . ';' : (!empty($ticket['is_presale_active']) && $isAvail ? 'border-color: rgba(255, 85, 0, 0.4);' : '')) }} {{ !$isAvail ? 'opacity: 0.6; background: rgba(255,255,255,0.02);' : '' }}">
                                         
                                         <div class="ticket-type-info" style="flex: 1;">
                                             <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
@@ -599,11 +599,11 @@
                                                     </span>
                                                 @elseif($hasCamp)
                                                     <span style="background: {{ $ticket['campaign_color'] ?? '#FF5500' }}; color: #FFFFFF; font-size: 0.675rem; font-weight: 900; padding: 1px 6px; border-radius: 5px; text-transform: uppercase;">
-                                                        {{ $ticket['campaign_badge'] }}
+                                                        {{ $ticket['campaign_badge'] ?? 'OFERTA' }}
                                                     </span>
-                                                @elseif($ticket['is_presale_active'])
+                                                @elseif(!empty($ticket['is_presale_active']))
                                                     <span style="background: linear-gradient(135deg, #FF5500, #FF1E3C); color: #FFFFFF; font-size: 0.675rem; font-weight: 900; padding: 1px 6px; border-radius: 5px; box-shadow: 0 2px 4px rgba(255,85,0,0.3); text-transform: uppercase;">
-                                                        🔥 PREVENTA -{{ $ticket['presale_discount'] }}%
+                                                        🔥 PREVENTA -{{ $ticket['presale_discount'] ?? 0 }}%
                                                     </span>
                                                 @endif
                                             </div>
@@ -622,15 +622,15 @@
                                             @elseif($hasCamp)
                                                 <div style="display: flex; align-items: baseline; gap: 0.45rem; margin-top: 0.25rem;">
                                                     <span class="ticket-price" style="font-size: 1.15rem; font-weight: 900; color: var(--color-primary-orange);">S/ {{ number_format($ticket['price'], 2) }}</span>
-                                                    <span style="font-size: 0.85rem; color: #94A3B8; text-decoration: line-through;">S/ {{ number_format($ticket['effective_price'] ?? $ticket['regular_price'], 2) }}</span>
+                                                    <span style="font-size: 0.85rem; color: #94A3B8; text-decoration: line-through;">S/ {{ number_format($ticket['effective_price'] ?? $ticket['regular_price'] ?? $ticket['price'], 2) }}</span>
                                                 </div>
-                                            @elseif($ticket['is_presale_active'])
+                                            @elseif(!empty($ticket['is_presale_active']))
                                                 <div style="font-size: 0.725rem; color: #FF5500; font-weight: 700; margin-top: 0.15rem;">
                                                     ⏳ Válido {{ !empty($ticket['presale_end_date']) ? 'hasta el ' . \Carbon\Carbon::parse($ticket['presale_end_date'])->format('d/m/Y') : '' }} o agotar stock
                                                 </div>
                                                 <div style="display: flex; align-items: baseline; gap: 0.45rem; margin-top: 0.2rem;">
                                                     <span class="ticket-price" style="font-size: 1.15rem; font-weight: 900; color: var(--color-primary-orange);">S/ {{ number_format($ticket['price'], 2) }}</span>
-                                                    <span style="font-size: 0.85rem; color: #94A3B8; text-decoration: line-through;">S/ {{ number_format($ticket['regular_price'], 2) }}</span>
+                                                    <span style="font-size: 0.85rem; color: #94A3B8; text-decoration: line-through;">S/ {{ number_format($ticket['regular_price'] ?? $ticket['price'], 2) }}</span>
                                                 </div>
                                             @else
                                                 <span class="ticket-price">S/ {{ number_format($ticket['price'], 2) }}</span>
@@ -1015,8 +1015,10 @@
                 // Sincronizar zonas resaltadas en el mapa interactivo
                 const selectedNames = selectedTicketsArray.map(item => item.name.toLowerCase());
                 document.querySelectorAll('.svg-public-zone').forEach(poly => {
-                    const zName = (poly.getAttribute('data-zone-name') || '').toLowerCase();
-                    const isSelected = selectedNames.some(sn => sn.includes(zName) || zName.includes(sn));
+                    const rawZName = poly.getAttribute('data-zone-name') || '';
+                    const zName = rawZName.toLowerCase();
+                    const hasSelectedSeatInside = document.querySelectorAll(`.public-seat-group.selected[data-parent-zone-name="${rawZName}"]`).length > 0;
+                    const isSelected = hasSelectedSeatInside || selectedNames.some(sn => sn.includes(zName) || zName.includes(sn));
                     if (isSelected) {
                         poly.classList.add('selected');
                     } else {

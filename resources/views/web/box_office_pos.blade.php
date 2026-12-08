@@ -3129,7 +3129,7 @@
         let selectedZonePrice = {{ $zonesWithStats[0]['price'] ?? 0 }};
         let selectedZoneAvailable = {{ $zonesWithStats[0]['available'] ?? 100 }};
         let posSelectedSeats = [];
-        window.posRawZones = @json(is_array($event->zones) ? $event->zones : (json_decode($event->zones ?? '[]', true) ?: []));
+        window.posRawZones = @json(\App\Models\Event::expandZonesWithSubsectors(is_array($event->zones) ? $event->zones : (json_decode($event->zones ?? '[]', true) ?: []), false));
 
         function cleanPosZoneBase(name) {
             if (!name) return 'GENERAL';
@@ -3167,10 +3167,22 @@
                     }
                 }
 
+                // Si no hay fila (solo correlativo numérico sin letras)
+                if (!r && num && /^\d+$/.test(num)) {
+                    return num;
+                }
+                if (!r && c && /^\d+$/.test(c)) {
+                    return c;
+                }
+
                 seat = seat.label || seat.display_name || seat.number || (r && c ? r + c : '') || seat.code || '';
             }
             seat = String(seat).trim();
             if (!seat) return '';
+
+            // "Butaca 17" o "Asiento 17"
+            let m0 = seat.match(/^(?:Butaca|Asiento)\s*#?\s*([0-9]+)$/i);
+            if (m0) return m0[1];
 
             // Si viene duplicado como "AA-3", "AA3", "AA_3"
             let m = seat.match(/^([A-Za-z])\1[\s\-_]*([0-9]+)$/);
@@ -5079,10 +5091,22 @@
                     }
                 }
 
+                // Si no hay fila (solo correlativo numérico sin letras)
+                if (!r && num && /^\d+$/.test(num)) {
+                    return num;
+                }
+                if (!r && c && /^\d+$/.test(c)) {
+                    return c;
+                }
+
                 seat = seat.label || seat.display_name || seat.number || (r && c ? r + c : '') || seat.code || '';
             }
             seat = String(seat).trim();
             if (!seat) return '';
+
+            // "Butaca 17" o "Asiento 17"
+            let m0 = seat.match(/^(?:Butaca|Asiento)\s*#?\s*([0-9]+)$/i);
+            if (m0) return m0[1];
 
             // Si viene duplicado como "AA-3", "AA3", "AA_3"
             let m = seat.match(/^([A-Za-z])\1[\s\-_]*([0-9]+)$/);

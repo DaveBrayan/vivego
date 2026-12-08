@@ -51,7 +51,8 @@ class TicketGenerationService
         @set_time_limit(180);
 
         return DB::transaction(function () use ($event) {
-            $zones = is_array($event->zones) ? $event->zones : (is_string($event->zones) ? json_decode($event->zones, true) : []);
+            $rawZones = is_array($event->zones) ? $event->zones : (is_string($event->zones) ? json_decode($event->zones, true) : []);
+            $zones = !empty($rawZones) ? Event::expandZonesWithSubsectors($rawZones, false) : [];
             if (empty($zones)) {
                 return ['created' => 0, 'total' => 0];
             }

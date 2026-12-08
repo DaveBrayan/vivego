@@ -125,7 +125,8 @@ class CheckoutController extends Controller
             $upgradeSale = TicketSale::with('event')->find($upgradeSaleId);
             if ($upgradeSale && !$upgradeSale->isUpgraded()) {
                 $event = $upgradeSale->event;
-                $zones = is_array($event?->zones) ? $event->zones : (is_string($event?->zones) ? json_decode($event->zones, true) : []);
+                $rawZones = is_array($event?->zones) ? $event->zones : (is_string($event?->zones) ? json_decode($event->zones, true) : []);
+                $zones = !empty($rawZones) ? \App\Models\Event::expandZonesWithSubsectors($rawZones, false) : [];
                 
                 $targetZone = null;
                 foreach ($zones as $z) {
@@ -250,7 +251,8 @@ class CheckoutController extends Controller
         if (empty($cartItems)) {
             $today = date('Y-m-d');
             if ($event && !empty($event->zones)) {
-                $zones = is_array($event->zones) ? $event->zones : json_decode($event->zones, true);
+                $rawZones = is_array($event->zones) ? $event->zones : json_decode($event->zones, true);
+                $zones = !empty($rawZones) ? \App\Models\Event::expandZonesWithSubsectors($rawZones, false) : [];
                 if (!empty($zones)) {
                     foreach ($zones as $z) {
                         $regularPrice = (float)($z['price'] ?? 100.00);
@@ -1092,7 +1094,8 @@ class CheckoutController extends Controller
         // Si no hay zona definida o cayó en fallback genérico por expiración de caché, buscar la zona del evento por precio
         if ($event && !empty($event->zones) && (!isset($ticketsData[0]['zone_name']) || ($ticketsData[0]['name'] ?? '') === 'Entrada General' || empty($cachedContext))) {
             $unitPriceTarget = $orderTotal / max(1, $totalQty);
-            foreach ($event->zones as $z) {
+            $expandedZones = \App\Models\Event::expandZonesWithSubsectors(is_array($event->zones) ? $event->zones : (json_decode($event->zones ?? '[]', true) ?: []), false);
+            foreach ($expandedZones as $z) {
                 $zPrice = (float)($z['price'] ?? 0);
                 if (abs($zPrice - $unitPriceTarget) < 0.01) {
                     $ticketsData[0]['name'] = $z['name'];
@@ -2212,12 +2215,29 @@ class CheckoutController extends Controller
                     $zName = strtoupper(trim($z['name'] ?? $z['capacity_type'] ?? ''));
                     $cleanZName = preg_replace('/\s*\([^)]*\)$/', '', $zName);
 
-                    // Marcar butacas seleccionadas como ocupadas si corresponde (sin modificar el aforo base)
-                    $targetSeats = $seatsPerZone[$cleanZName] ?? ($seatsPerZone[$zName] ?? []);
-                    if (!empty($targetSeats) && !empty($z['seats']) && is_array($z['seats'])) {
+                    // Marcar butacas seleccionadas como ocupadas (soporta zona base y subsectores)
+                    if (!empty($z['seats']) && is_array($z['seats'])) {
+                        $subNameMap = [];
+                        if (!empty($z['subsectors']) && is_array($z['subsectors'])) {
+                            foreach ($z['subsectors'] as $sub) {
+                                if (!empty($sub['id']) && !empty($sub['name'])) {
+                                    $subNameMap[(string) $sub['id']] = strtoupper(trim((string) $sub['name']));
+                                }
+                            }
+                        }
+
                         foreach ($z['seats'] as &$seatItem) {
                             $sCode = formatShortSeatCode($seatItem);
-                            if (in_array($sCode, $targetSeats)) {
+                            $seatSubId = isset($seatItem['subsector_id']) ? (string) $seatItem['subsector_id'] : '';
+                            $seatSubName = ($seatSubId !== '' && isset($subNameMap[$seatSubId]))
+                                ? $subNameMap[$seatSubId]
+                                : strtoupper(trim((string) ($seatItem['subsector_name'] ?? '')));
+
+                            $targetSeats = ($seatSubName !== '' && isset($seatsPerZone[$seatSubName]))
+                                ? $seatsPerZone[$seatSubName]
+                                : ($seatsPerZone[$cleanZName] ?? ($seatsPerZone[$zName] ?? []));
+
+                            if (!empty($targetSeats) && in_array($sCode, $targetSeats)) {
                                 $seatItem['status'] = 'occupied';
                                 $zonesUpdated = true;
                             }

@@ -87,6 +87,128 @@ class Event extends Model
     }
 
     /**
+     * Expande zonas que contienen subsectores en entradas comercializables individuales,
+     * manteniendo intactas las zonas sin subsectores (100% retrocompatible).
+     */
+    public static function expandZonesWithSubsectors(array $zones, bool $includeStages = true): array
+    {
+        $expanded = [];
+
+        foreach ($zones as $z) {
+            if (!is_array($z)) {
+                continue;
+            }
+
+            if (self::isStageZone($z)) {
+                if ($includeStages) {
+                    $expanded[] = $z;
+                }
+                continue;
+            }
+
+            $subsectors = isset($z['subsectors']) && is_array($z['subsectors']) ? $z['subsectors'] : [];
+            $seats = isset($z['seats']) && is_array($z['seats']) ? $z['seats'] : [];
+
+            if (empty($subsectors) || empty($seats)) {
+                $expanded[] = $z;
+                continue;
+            }
+
+            $seatsBySubId = [];
+            $baseSeats = [];
+            $subIndex = [];
+
+            foreach ($subsectors as $sub) {
+                if (!is_array($sub) || empty($sub['id'])) {
+                    continue;
+                }
+                $subId = (string) $sub['id'];
+                $subIndex[$subId] = $sub;
+                $seatsBySubId[$subId] = [];
+            }
+
+            foreach ($seats as $seat) {
+                $sid = isset($seat['subsector_id']) ? (string) $seat['subsector_id'] : '';
+                if ($sid !== '' && isset($subIndex[$sid])) {
+                    $seatsBySubId[$sid][] = $seat;
+                } else {
+                    $baseSeats[] = $seat;
+                }
+            }
+
+            $hasAnyAssignedSub = false;
+            foreach ($seatsBySubId as $arr) {
+                if (count($arr) > 0) {
+                    $hasAnyAssignedSub = true;
+                    break;
+                }
+            }
+
+            if (!$hasAnyAssignedSub) {
+                $expanded[] = $z;
+                continue;
+            }
+
+            // Si quedan butacas sin asignar a ningún subsector, mantener el sector base con esas butacas
+            if (count($baseSeats) > 0) {
+                $baseZone = $z;
+                $baseZone['seats'] = $baseSeats;
+                $baseZone['capacity'] = count($baseSeats);
+                $baseZone['is_subsector'] = false;
+                $baseZone['parent_zone_id'] = $z['id'] ?? null;
+                $baseZone['parent_zone_name'] = $z['name'] ?? 'Zona';
+                unset($baseZone['subsectors']);
+                $expanded[] = $baseZone;
+            }
+
+            // Agregar cada subsector con sus butacas asignadas
+            foreach ($subsectors as $sub) {
+                if (!is_array($sub) || empty($sub['id'])) {
+                    continue;
+                }
+                $subId = (string) $sub['id'];
+                $subSeats = $seatsBySubId[$subId] ?? [];
+                if (empty($subSeats)) {
+                    continue;
+                }
+
+                $isPresale = !empty($sub['presale_enabled']) || !empty($sub['has_presale']);
+                $expanded[] = [
+                    'id' => $subId,
+                    'name' => trim((string) ($sub['name'] ?? 'Subsector')),
+                    'capacity_type' => 'Butacas Numeradas',
+                    'capacity' => count($subSeats),
+                    'price' => isset($sub['price']) && is_numeric($sub['price']) ? (float) $sub['price'] : (float) ($z['price'] ?? 0),
+                    'color' => $sub['color'] ?? ($z['color'] ?? '#FF5500'),
+                    'points' => $z['points'] ?? [],
+                    'seats' => $subSeats,
+                    'seat_rows' => $z['seat_rows'] ?? ($z['rows'] ?? null),
+                    'seat_cols' => $z['seat_cols'] ?? ($z['cols'] ?? null),
+                    'rows' => $z['seat_rows'] ?? ($z['rows'] ?? null),
+                    'cols' => $z['seat_cols'] ?? ($z['cols'] ?? null),
+                    'seat_row_type' => $z['seat_row_type'] ?? ($z['row_type'] ?? null),
+                    'seat_col_type' => $z['seat_col_type'] ?? ($z['col_type'] ?? null),
+                    'has_presale' => $isPresale,
+                    'presale_enabled' => $isPresale,
+                    'presale_discount' => $isPresale ? (float) ($sub['presale_discount'] ?? 0) : 0,
+                    'presale_price' => $isPresale && isset($sub['presale_price']) ? (float) $sub['presale_price'] : null,
+                    'presale_start_date' => $isPresale ? ($sub['presale_start_date'] ?? null) : null,
+                    'presale_end_date' => $isPresale ? ($sub['presale_end_date'] ?? null) : null,
+                    'presale_stock' => $isPresale && isset($sub['presale_stock']) ? $sub['presale_stock'] : null,
+                    'is_interactive' => $z['is_interactive'] ?? true,
+                    'zone_mode' => $z['zone_mode'] ?? 'interactive',
+                    'is_subsector' => true,
+                    'subsector_id' => $subId,
+                    'parent_zone_id' => $z['id'] ?? null,
+                    'parent_zone_name' => $z['name'] ?? 'Zona',
+                ];
+            }
+        }
+
+        return $expanded;
+    }
+
+    /**
      * Retorna las zonas comerciales del evento (excluyendo escenarios y áreas estructurales).
      */
     public function getCommercialZonesAttribute(): array
@@ -99,7 +221,7 @@ class Event extends Model
             return [];
         }
 
-        return array_values(array_filter($rawZones, fn($z) => !self::isStageZone($z)));
+        return self::expandZonesWithSubsectors($rawZones, false);
     }
 
     /**

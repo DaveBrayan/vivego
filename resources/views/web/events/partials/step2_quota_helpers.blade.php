@@ -53,7 +53,10 @@
         const zoneList = [];
 
         if (isInteractiveMode && hasEditorZones) {
-            SeatMapEditor.zones.forEach((z, idx) => {
+            const sellableList = (typeof SeatMapEditor.getSellableZones === 'function')
+                ? SeatMapEditor.getSellableZones()
+                : SeatMapEditor.zones;
+            sellableList.forEach((z, idx) => {
                 if (typeof isStageZone === 'function' && isStageZone(z)) return;
                 if (isStageZoneHelper(z.name, z.capacity_type, z)) return;
 

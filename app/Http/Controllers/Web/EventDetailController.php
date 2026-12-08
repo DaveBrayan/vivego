@@ -33,6 +33,13 @@ class EventDetailController extends Controller
             $eventModel = Event::where('slug', 'LIKE', '%' . $slug . '%')->first();
         }
 
+        if (!$eventModel && preg_match('/^(.+)-\d+$/', $slug, $slugMatch)) {
+            // Fallback por si el slug cambió tras editar el evento (ej: de sufijo aleatorio a -{id})
+            $eventModel = Event::where('slug', 'LIKE', $slugMatch[1] . '-%')
+                ->orderBy('id', 'desc')
+                ->first();
+        }
+
         if ($eventModel) {
             $isDraft = ($eventModel->status === 'Borrador' || $eventModel->status === 'draft');
             if ($isDraft && !auth()->check()) {
@@ -66,13 +73,16 @@ class EventDetailController extends Controller
             // Comprobar si existe Campaña Promocional Activa (ej: Black Friday) para este evento
             $activeCampaign = Campaign::getActiveForEvent($eventModel->id);
 
-            // Zonas y Tipos de Entrada con Soporte de Preventa Activa, Campañas Comerciales y Control de Stock
+            // Zonas y Tipos de Entrada con Soporte de Subsectores, Preventa Activa, Campañas Comerciales y Control de Stock
             $zones = is_array($eventModel->zones) ? $eventModel->zones : (is_string($eventModel->zones) ? json_decode($eventModel->zones, true) : []);
+            $sellableZones = !empty($zones) ? Event::expandZonesWithSubsectors($zones, false) : [];
             $tickets = [];
             $today = date('Y-m-d');
+            $zoneStatusById = [];
+            $zoneStatusByName = [];
 
-            if (!empty($zones)) {
-                foreach ($zones as $idx => $zone) {
+            if (!empty($sellableZones)) {
+                foreach ($sellableZones as $idx => $zone) {
                     $zoneName = $zone['name'] ?? $zone['capacity_type'] ?? ('Zona ' . ($idx + 1));
                     $cleanZoneName = strtoupper(trim($zoneName));
 
@@ -189,13 +199,19 @@ class EventDetailController extends Controller
                         }
                     }
 
-                    // Propagar estado a la estructura de la zona para el mapa interactivo
-                    $zones[$idx]['is_digital_disabled'] = $isDigitalDisabled;
-                    $zones[$idx]['is_available'] = $isAvailable;
-                    $zones[$idx]['available'] = $isAvailable;
-                    $zones[$idx]['status_type'] = $statusType;
-                    $zones[$idx]['status_badge'] = $statusBadge;
-                    $zones[$idx]['status_message'] = $statusMessage;
+                    $statusPayload = [
+                        'is_digital_disabled' => $isDigitalDisabled,
+                        'is_available' => $isAvailable,
+                        'available' => $isAvailable,
+                        'status_type' => $statusType,
+                        'status_badge' => $statusBadge,
+                        'status_message' => $statusMessage,
+                    ];
+
+                    if (!empty($zone['id'])) {
+                        $zoneStatusById[(string) $zone['id']] = $statusPayload;
+                    }
+                    $zoneStatusByName[strtoupper(trim($zoneName))] = $statusPayload;
 
                     // Datos de Preventa
                     $hasPresale = !empty($zone['has_presale']) && ($zone['has_presale'] === true || $zone['has_presale'] === 1 || $zone['has_presale'] === '1' || $zone['has_presale'] === 'true');
@@ -272,6 +288,28 @@ class EventDetailController extends Controller
                         'status_badge' => $statusBadge,
                         'status_message' => $statusMessage,
                     ];
+                }
+
+                // Propagar estado de disponibilidad (y precio final efectivo) sobre las zonas y subsectores del mapa interactivo
+                foreach ($zones as $zIdx => $origZone) {
+                    if (!is_array($origZone)) continue;
+                    $zId = isset($origZone['id']) ? (string) $origZone['id'] : '';
+                    $zNameKey = strtoupper(trim((string) ($origZone['name'] ?? $origZone['capacity_type'] ?? '')));
+                    $st = ($zId !== '' && isset($zoneStatusById[$zId])) ? $zoneStatusById[$zId] : ($zoneStatusByName[$zNameKey] ?? null);
+                    if ($st) {
+                        $zones[$zIdx] = array_merge($zones[$zIdx], $st);
+                    }
+                    if (!empty($origZone['subsectors']) && is_array($origZone['subsectors'])) {
+                        foreach ($origZone['subsectors'] as $sIdx => $sub) {
+                            if (!is_array($sub)) continue;
+                            $sId = isset($sub['id']) ? (string) $sub['id'] : '';
+                            $sNameKey = strtoupper(trim((string) ($sub['name'] ?? '')));
+                            $sst = ($sId !== '' && isset($zoneStatusById[$sId])) ? $zoneStatusById[$sId] : ($zoneStatusByName[$sNameKey] ?? null);
+                            if ($sst) {
+                                $zones[$zIdx]['subsectors'][$sIdx] = array_merge($zones[$zIdx]['subsectors'][$sIdx], $sst);
+                            }
+                        }
+                    }
                 }
             } else {
                 $tickets = [
@@ -543,8 +581,32 @@ class EventDetailController extends Controller
                 ['id' => 2, 'date' => "Dom 21 Ago, '26", 'time' => '06:00 PM', 'selected' => false],
             ],
             'tickets' => [
-                ['id' => 101, 'name' => 'General Preferencial', 'price' => ($demo ? $demo['price_gen'] : '60.00'), 'capacity' => 300, 'available' => true],
-                ['id' => 102, 'name' => 'VIP Platinum Box', 'price' => ($demo ? $demo['price_vip'] : '120.00'), 'capacity' => 100, 'available' => true],
+                [
+                    'id' => 101,
+                    'name' => 'General Preferencial',
+                    'price' => ($demo ? $demo['price_gen'] : '60.00'),
+                    'effective_price' => ($demo ? $demo['price_gen'] : '60.00'),
+                    'regular_price' => ($demo ? $demo['price_gen'] : '60.00'),
+                    'presale_price' => ($demo ? $demo['price_gen'] : '60.00'),
+                    'is_presale_active' => false,
+                    'presale_discount' => 0,
+                    'has_campaign' => false,
+                    'capacity' => 300,
+                    'available' => true,
+                ],
+                [
+                    'id' => 102,
+                    'name' => 'VIP Platinum Box',
+                    'price' => ($demo ? $demo['price_vip'] : '120.00'),
+                    'effective_price' => ($demo ? $demo['price_vip'] : '120.00'),
+                    'regular_price' => ($demo ? $demo['price_vip'] : '120.00'),
+                    'presale_price' => ($demo ? $demo['price_vip'] : '120.00'),
+                    'is_presale_active' => false,
+                    'presale_discount' => 0,
+                    'has_campaign' => false,
+                    'capacity' => 100,
+                    'available' => true,
+                ],
             ],
             'venue' => [
                 'name' => $venueName,

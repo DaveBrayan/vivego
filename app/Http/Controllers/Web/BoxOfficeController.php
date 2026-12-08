@@ -290,9 +290,10 @@ class BoxOfficeController extends Controller
         $digitalRevenue = $totalRevenue - $cashRevenue;
         $ticketsSold = $sales->sum('quantity');
 
-        $zones = is_array($event->zones)
+        $rawZones = is_array($event->zones)
             ? $event->zones
             : (is_string($event->zones) ? json_decode($event->zones, true) : []);
+        $zones = !empty($rawZones) ? Event::expandZonesWithSubsectors($rawZones, false) : [];
 
         if (empty($zones)) {
             $zones = [
@@ -435,8 +436,9 @@ class BoxOfficeController extends Controller
 
         $zones = is_array($event->zones) ? $event->zones : [];
 
-        // Buscar la zona seleccionada
+        // Buscar la zona seleccionada (soporta zona padre o subsector dentro de una zona)
         $targetZoneIndex = null;
+        $targetSubsectorId = null;
         $unitPrice = 0;
         $currentCapacity = 0;
 
@@ -444,10 +446,32 @@ class BoxOfficeController extends Controller
             if ($this->isStageZone($z)) {
                 continue;
             }
-            if (($z['name'] ?? '') === $validated['zone_name']) {
+            $zName = $z['name'] ?? '';
+            $subsectors = isset($z['subsectors']) && is_array($z['subsectors']) ? $z['subsectors'] : [];
+            $seats = isset($z['seats']) && is_array($z['seats']) ? $z['seats'] : [];
+
+            if (!empty($subsectors) && !empty($seats)) {
+                foreach ($subsectors as $sub) {
+                    if (($sub['name'] ?? '') === $validated['zone_name']) {
+                        $targetZoneIndex = $idx;
+                        $targetSubsectorId = (string) ($sub['id'] ?? '');
+                        $unitPrice = isset($sub['price']) ? (float) $sub['price'] : (float) ($z['price'] ?? 0);
+                        $currentCapacity = count(array_filter($seats, fn($s) => ($s['subsector_id'] ?? '') === $targetSubsectorId));
+                        break 2;
+                    }
+                }
+            }
+
+            if ($zName === $validated['zone_name']) {
                 $targetZoneIndex = $idx;
                 $unitPrice = (float) ($z['price'] ?? 0);
-                $currentCapacity = (int) ($z['capacity'] ?? 0);
+                if (!empty($subsectors) && !empty($seats)) {
+                    $subIds = array_flip(array_filter(array_column($subsectors, 'id')));
+                    $unassignedSeats = array_filter($seats, fn($s) => empty($s['subsector_id']) || !isset($subIds[$s['subsector_id']]));
+                    $currentCapacity = count($unassignedSeats);
+                } else {
+                    $currentCapacity = (int) ($z['capacity'] ?? 0);
+                }
                 break;
             }
         }
@@ -585,6 +609,9 @@ class BoxOfficeController extends Controller
         if (!empty($selectedSeats) && !empty($zones[$targetZoneIndex]['seats']) && is_array($zones[$targetZoneIndex]['seats'])) {
             $seatsUpdated = false;
             foreach ($zones[$targetZoneIndex]['seats'] as &$seatItem) {
+                if ($targetSubsectorId !== null && ($seatItem['subsector_id'] ?? '') !== $targetSubsectorId) {
+                    continue;
+                }
                 $sCode = formatShortSeatCode($seatItem);
                 if (in_array($sCode, $selectedSeats)) {
                     $seatItem['status'] = 'occupied';
@@ -1401,9 +1428,10 @@ class BoxOfficeController extends Controller
             $sales = $event->sales()->with('eventTickets')->latest()->get();
         }
 
-        $zones = is_array($event->zones)
+        $rawZones = is_array($event->zones)
             ? $event->zones
             : (is_string($event->zones) ? json_decode($event->zones, true) : []);
+        $zones = !empty($rawZones) ? Event::expandZonesWithSubsectors($rawZones, false) : [];
 
         if (empty($zones)) {
             $zones = [

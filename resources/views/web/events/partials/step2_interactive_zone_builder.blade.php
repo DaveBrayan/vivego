@@ -87,8 +87,11 @@
                     <button type="button" class="tool-btn" id="toolBtnLateral" onclick="SeatMapEditor.createLateralStandZone()" title="Crear Tribuna Lateral Oriente / Occidente">
                         <span>🏛️</span> <strong>Tribuna Lateral</strong>
                     </button>
-                    <button type="button" class="tool-btn" id="toolBtnStage" onclick="SeatMapEditor.createStageZone()" title="Crear Escenario / Tarima principal en la parte superior" style="grid-column: span 2;">
+                    <button type="button" class="tool-btn" id="toolBtnStage" onclick="SeatMapEditor.createStageZone()" title="Crear Escenario / Tarima principal en la parte superior">
                         <span>🎪</span> <strong>Escenario / Tarima</strong>
+                    </button>
+                    <button type="button" class="tool-btn" id="toolBtnSelect_seats" onclick="SeatMapEditor.setTool('select_seats')" title="Arrastra un recuadro o haz clic sobre butacas para agruparlas en subsectores">
+                        <span>🪑</span> <strong>Marcar Butacas</strong>
                     </button>
                 </div>
             </div>
@@ -265,15 +268,17 @@
                                 <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.5rem; margin-bottom: 0.55rem; width: 100%; box-sizing: border-box;">
                                     <div style="min-width: 0;">
                                         <label style="font-size: 0.675rem; color: #94A3B8; display: block; margin-bottom: 0.2rem;">NOMBRAR FILAS</label>
-                                        <select id="seatGenRowType" class="form-select-custom" style="width: 100%; box-sizing: border-box; font-size: 0.75rem; padding: 0.35rem;" onchange="SeatMapEditor.updateSeatNomenclaturePreview(); SeatMapEditor.onSeatGenDimensionsChange();">
+                                        <select id="seatGenRowType" class="form-select-custom" style="width: 100%; box-sizing: border-box; font-size: 0.75rem; padding: 0.35rem;" onchange="SeatMapEditor.onSeatGenRowTypeChange();">
                                             <option value="letters">Letras (A, B, C...)</option>
                                             <option value="numbers">Números (1, 2, 3...)</option>
+                                            <option value="none">Sin prefijo (Solo números)</option>
                                         </select>
                                     </div>
                                     <div style="min-width: 0;">
                                         <label style="font-size: 0.675rem; color: #94A3B8; display: block; margin-bottom: 0.2rem;">NOMBRAR ASIENTOS</label>
-                                        <select id="seatGenColType" class="form-select-custom" style="width: 100%; box-sizing: border-box; font-size: 0.75rem; padding: 0.35rem;" onchange="SeatMapEditor.updateSeatNomenclaturePreview(); SeatMapEditor.onSeatGenDimensionsChange();">
-                                            <option value="numbers">Números (1, 2, 3...)</option>
+                                        <select id="seatGenColType" class="form-select-custom" style="width: 100%; box-sizing: border-box; font-size: 0.75rem; padding: 0.35rem;" onchange="SeatMapEditor.onSeatGenColTypeChange();">
+                                            <option value="numbers">Números por fila (1, 2, 3...)</option>
+                                            <option value="sequential">Correlativo sin letras (1, 2, 3... N)</option>
                                             <option value="letters">Letras (A, B, C...)</option>
                                         </select>
                                     </div>
@@ -294,7 +299,26 @@
                                     🗑️ Quitar Butacas
                                 </button>
                                 <span id="inspectorSeatsBadge" style="display: block; font-size: 0.7rem; color: #10B981; margin-top: 0.4rem; text-align: center; font-weight: 700;"></span>
+                                <div id="seatSubsectorHintBox" style="display: none; margin-top: 0.55rem; padding-top: 0.55rem; border-top: 1px dashed rgba(255,255,255,0.12);">
+                                    <button type="button" onclick="SeatMapEditor.setTool('select_seats')" style="width: 100%; background: rgba(6, 182, 212, 0.14); border: 1.5px solid #06B6D4; color: #22D3EE; font-weight: 800; font-size: 0.73rem; padding: 0.42rem; border-radius: 8px; cursor: pointer;">
+                                        🎯 Seleccionar Butacas para Subsector
+                                    </button>
+                                    <span style="display: block; font-size: 0.65rem; color: #94A3B8; margin-top: 0.35rem; text-align: center; line-height: 1.3;">
+                                        Haz clic o arrastra sobre las butacas en el lienzo derecho (o clic derecho) para crear subsectores sin perder el correlativo.
+                                    </span>
+                                </div>
                             </div>
+                        </div>
+
+                        <!-- Subsectores Creados dentro de este Sector -->
+                        <div id="inspectorSubsectorsBox" style="display: none; background: rgba(236, 72, 153, 0.06); border: 1px solid rgba(236, 72, 153, 0.35); border-radius: 12px; padding: 0.75rem; width: 100%; box-sizing: border-box;">
+                            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
+                                <strong style="font-size: 0.775rem; color: #F472B6; display: flex; align-items: center; gap: 0.35rem;">
+                                    <span>🎨</span> <span>Subsectores de esta Zona</span>
+                                </strong>
+                                <span id="inspectorSubsectorsCount" style="font-size: 0.675rem; font-weight: 800; color: #CBD5E1; background: rgba(255,255,255,0.08); padding: 1px 6px; border-radius: 5px;">0</span>
+                            </div>
+                            <div id="inspectorSubsectorsList" style="display: flex; flex-direction: column; gap: 0.4rem;"></div>
                         </div>
 
                     </div>
@@ -392,6 +416,9 @@
 
                         <!-- Capa 7: Vista previa de trazado en vivo -->
                         <g id="svgDrawPreviewGroup"></g>
+
+                        <!-- Capa 8: Recuadro de selección múltiple de butacas -->
+                        <g id="svgMarqueeSelectGroup"></g>
                     </svg>
                 </div>
 
@@ -403,6 +430,62 @@
                     <p style="color: #94A3B8; font-size: 0.725rem; margin: 0.2rem 0 0 0;">
                         Sube una imagen de tu plano o pulsa <strong>"Plantilla Estadio / Teatro"</strong> para comenzar.
                     </p>
+                </div>
+
+                <!-- BARRA FLOTANTE DE ACCIÓN PARA BUTACAS SELECCIONADAS -->
+                <div id="seatSelectionActionBar" style="display: none; position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 35; background: rgba(15, 23, 42, 0.96); border: 1.5px solid #06B6D4; border-radius: 14px; padding: 0.55rem 0.95rem; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.75); backdrop-filter: blur(12px); align-items: center; gap: 0.65rem; flex-wrap: wrap; max-width: 92%;">
+                    <span style="font-size: 0.78rem; font-weight: 900; color: #22D3EE; display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap;">
+                        <span>🪑</span> <span id="seatSelectionCountText">0</span> butaca(s) marcada(s)
+                    </span>
+                    <div style="width: 1px; height: 18px; background: rgba(255,255,255,0.15);"></div>
+                    <button type="button" onclick="SeatMapEditor.openSubsectorModal()" style="background: linear-gradient(135deg, #EC4899 0%, #DB2777 100%); color: #FFFFFF; border: none; border-radius: 8px; padding: 0.35rem 0.75rem; font-size: 0.75rem; font-weight: 800; cursor: pointer; white-space: nowrap; box-shadow: 0 3px 10px rgba(236,72,153,0.35);">
+                        🎨 Generar Subsector
+                    </button>
+                    <button type="button" id="btnRemoveSeatsFromSubsector" onclick="SeatMapEditor.removeSelectedSeatsFromSubsector()" style="display: none; background: rgba(245, 158, 11, 0.18); border: 1px solid rgba(245, 158, 11, 0.5); color: #FBBF24; border-radius: 8px; padding: 0.35rem 0.65rem; font-size: 0.73rem; font-weight: 800; cursor: pointer; white-space: nowrap;">
+                        ↩️ Quitar de Subsector
+                    </button>
+                    <button type="button" onclick="SeatMapEditor.clearSeatSelection()" style="background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.15); color: #CBD5E1; border-radius: 8px; padding: 0.35rem 0.6rem; font-size: 0.73rem; font-weight: 700; cursor: pointer; white-space: nowrap;">
+                        ✖️ Limpiar
+                    </button>
+                </div>
+
+                <!-- OVERLAY VISTA PREVIA COMPRADOR (LEYENDA DE ENTRADAS & CARRITO SIMULADO) -->
+                <div id="buyerPreviewOverlay" style="display: none; position: absolute; bottom: 14px; left: 14px; right: 14px; z-index: 32; background: rgba(15, 23, 42, 0.94); border: 1.5px solid rgba(6, 182, 212, 0.5); border-radius: 14px; padding: 0.65rem 0.9rem; backdrop-filter: blur(10px); box-shadow: 0 8px 25px rgba(0,0,0,0.6);">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.45rem;">
+                        <strong style="font-size: 0.76rem; color: #22D3EE; display: flex; align-items: center; gap: 0.35rem;">
+                            <span>👁️</span> <span>Vista Previa al Comprar — Entradas Generadas (Haz clic en las butacas para probar)</span>
+                        </strong>
+                        <div id="buyerPreviewSimCart" style="font-size: 0.74rem; font-weight: 800; color: #10B981; display: flex; align-items: center; gap: 0.5rem;">
+                            <span>Selecciona una butaca o zona</span>
+                        </div>
+                    </div>
+                    <div id="buyerPreviewLegendList" style="display: flex; flex-wrap: wrap; gap: 0.4rem;"></div>
+                </div>
+
+                <!-- TOOLTIP DE VISTA COMPRADOR EN EL EDITOR -->
+                <div id="editorBuyerTooltip" style="display: none; position: absolute; z-index: 40; pointer-events: none; background: #0F172A; border: 1.5px solid #FF5500; border-radius: 10px; padding: 0.45rem 0.75rem; color: #FFFFFF; box-shadow: 0 8px 24px rgba(0,0,0,0.6); transform: translate(-50%, -118%); min-width: 140px;">
+                    <div id="editorBuyerTooltipTitle" style="font-size: 0.78rem; font-weight: 900; color: #FF8800;"></div>
+                    <div id="editorBuyerTooltipPrice" style="font-size: 0.85rem; font-weight: 900; color: #10B981;"></div>
+                    <div id="editorBuyerTooltipHint" style="font-size: 0.66rem; color: #94A3B8;"></div>
+                </div>
+
+                <!-- MENÚ CONTEXTUAL FLOTANTE PARA BUTACAS (CLIC DERECHO EN BUTACA) -->
+                <div id="seatContextMenu" style="display: none; position: fixed; z-index: 100000; background: #14141E; border: 1.5px solid rgba(6, 182, 212, 0.55); border-radius: 12px; padding: 0.4rem; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.85); min-width: 245px; backdrop-filter: blur(12px);">
+                    <div style="padding: 0.35rem 0.65rem; border-bottom: 1px solid rgba(255, 255, 255, 0.08); margin-bottom: 0.3rem;">
+                        <strong id="seatCtxTitle" style="color: #22D3EE; font-size: 0.78rem; display: block;">BUTACAS SELECCIONADAS</strong>
+                        <span id="seatCtxSubtitle" style="color: #94A3B8; font-size: 0.675rem;">Opciones de subsector</span>
+                    </div>
+                    <button type="button" class="ctx-menu-item" onclick="SeatMapEditor.openSubsectorModal()">
+                        <span style="color: #EC4899;">🎨</span> <strong>Generar / Asignar Subsector...</strong>
+                    </button>
+                    <div id="seatCtxExistingSubsectors"></div>
+                    <button type="button" id="seatCtxRemoveSubBtn" class="ctx-menu-item" style="display: none;" onclick="SeatMapEditor.removeSelectedSeatsFromSubsector()">
+                        <span style="color: #FBBF24;">↩️</span> <strong>Quitar de Subsector (Volver al base)</strong>
+                    </button>
+                    <div style="height: 1px; background: rgba(255, 255, 255, 0.08); margin: 0.3rem 0;"></div>
+                    <button type="button" class="ctx-menu-item" onclick="SeatMapEditor.clearSeatSelection(); SeatMapEditor.hideSeatContextMenu();">
+                        <span style="color: #94A3B8;">✖️</span> <strong>Deseleccionar Butacas</strong>
+                    </button>
                 </div>
 
                 <!-- MENÚ CONTEXTUAL FLOTANTE (CLIC DERECHO EN ZONA) -->
@@ -438,6 +521,79 @@
                     </button>
                 </div>
             </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL: CREAR / EDITAR SUBSECTOR DE BUTACAS -->
+<div id="subsectorModalOverlay" style="display: none; position: fixed; inset: 0; z-index: 100050; background: rgba(2, 6, 23, 0.78); backdrop-filter: blur(6px); align-items: center; justify-content: center; padding: 1rem;" onclick="if(event.target === this) SeatMapEditor.closeSubsectorModal()">
+    <div style="background: #14141E; border: 1.5px solid rgba(236, 72, 153, 0.55); border-radius: 18px; width: 100%; max-width: 440px; padding: 1.35rem; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85); color: #FFFFFF;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 0.65rem;">
+            <div>
+                <strong id="subsectorModalTitle" style="font-size: 1rem; color: #FFFFFF; display: block;">🎨 Crear Subsector de Butacas</strong>
+                <span id="subsectorModalSubtitle" style="font-size: 0.74rem; color: #94A3B8;">Asigna un nombre, color y precio sin perder el correlativo</span>
+            </div>
+            <button type="button" onclick="SeatMapEditor.closeSubsectorModal()" style="background: rgba(255,255,255,0.08); border: none; color: #CBD5E1; width: 30px; height: 30px; border-radius: 8px; cursor: pointer; font-weight: 800;">✕</button>
+        </div>
+
+        <input type="hidden" id="subsectorEditId" value="">
+
+        <div id="subsectorTargetModeBox" style="display: none; margin-bottom: 0.85rem; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 10px; padding: 0.6rem;">
+            <label style="font-size: 0.7rem; color: #94A3B8; font-weight: 800; display: block; margin-bottom: 0.35rem;">ASIGNAR A:</label>
+            <select id="subsectorTargetSelect" class="form-select-custom" style="width: 100%; font-size: 0.8rem; padding: 0.42rem;" onchange="SeatMapEditor.onSubsectorTargetModeChange()">
+                <option value="__new__">✨ Crear un nuevo subsector</option>
+            </select>
+        </div>
+
+        <div id="subsectorFieldsGroup" style="display: flex; flex-direction: column; gap: 0.8rem;">
+            <div>
+                <label style="font-size: 0.72rem; color: #CBD5E1; font-weight: 800; display: block; margin-bottom: 0.25rem;">NOMBRE DEL SUBSECTOR (ABIERTO)</label>
+                <input type="text" id="subsectorNameInput" class="form-input-custom" placeholder="Ej: BOX CENTRAL, BOX LADO DERECHO, BOX LADO IZQUIERDO..." style="width: 100%; box-sizing: border-box; font-size: 0.85rem; padding: 0.5rem;">
+                <div style="display: flex; gap: 0.25rem; flex-wrap: wrap; margin-top: 0.35rem;">
+                    <span class="name-preset-pill" onclick="SeatMapEditor.applySubsectorNameSuffix('CENTRAL')">CENTRAL</span>
+                    <span class="name-preset-pill" onclick="SeatMapEditor.applySubsectorNameSuffix('LADO IZQUIERDO')">LADO IZQUIERDO</span>
+                    <span class="name-preset-pill" onclick="SeatMapEditor.applySubsectorNameSuffix('LADO DERECHO')">LADO DERECHO</span>
+                    <span class="name-preset-pill" onclick="SeatMapEditor.applySubsectorNameSuffix('LADO BUSO')">LADO BUSO</span>
+                    <span class="name-preset-pill" onclick="SeatMapEditor.applySubsectorNameSuffix('VIP')">VIP</span>
+                </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
+                <div>
+                    <label style="font-size: 0.72rem; color: #CBD5E1; font-weight: 800; display: block; margin-bottom: 0.25rem;">PRECIO (S/)</label>
+                    <input type="number" step="0.50" min="0" id="subsectorPriceInput" class="form-input-custom" value="50.00" style="width: 100%; box-sizing: border-box; font-size: 0.88rem; padding: 0.48rem; color: #10B981; font-weight: 800;">
+                </div>
+                <div>
+                    <label style="font-size: 0.72rem; color: #CBD5E1; font-weight: 800; display: block; margin-bottom: 0.25rem;">COLOR</label>
+                    <div style="display: flex; align-items: center; gap: 0.5rem; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; padding: 0.32rem 0.55rem;">
+                        <input type="color" id="subsectorColorInput" value="#EC4899" style="width: 30px; height: 26px; border: none; background: transparent; cursor: pointer; padding: 0;" oninput="document.getElementById('subsectorColorHex').textContent = this.value.toUpperCase()">
+                        <span id="subsectorColorHex" style="font-size: 0.75rem; font-family: monospace; color: #CBD5E1; font-weight: 700;">#EC4899</span>
+                    </div>
+                </div>
+            </div>
+
+            <div>
+                <span style="font-size: 0.68rem; color: #94A3B8; display: block; margin-bottom: 0.3rem;">Colores sugeridos:</span>
+                <div style="display: flex; gap: 0.35rem; flex-wrap: wrap;">
+                    <span class="color-preset" style="background: #EC4899;" onclick="SeatMapEditor.setSubsectorModalColor('#EC4899')" title="Magenta"></span>
+                    <span class="color-preset" style="background: #06B6D4;" onclick="SeatMapEditor.setSubsectorModalColor('#06B6D4')" title="Celeste / Cyan"></span>
+                    <span class="color-preset" style="background: #3B82F6;" onclick="SeatMapEditor.setSubsectorModalColor('#3B82F6')" title="Azul"></span>
+                    <span class="color-preset" style="background: #10B981;" onclick="SeatMapEditor.setSubsectorModalColor('#10B981')" title="Verde"></span>
+                    <span class="color-preset" style="background: #8B5CF6;" onclick="SeatMapEditor.setSubsectorModalColor('#8B5CF6')" title="Morado"></span>
+                    <span class="color-preset" style="background: #F59E0B;" onclick="SeatMapEditor.setSubsectorModalColor('#F59E0B')" title="Dorado"></span>
+                    <span class="color-preset" style="background: #FF5500;" onclick="SeatMapEditor.setSubsectorModalColor('#FF5500')" title="Naranja"></span>
+                    <span class="color-preset" style="background: #E11D48;" onclick="SeatMapEditor.setSubsectorModalColor('#E11D48')" title="Carmesí"></span>
+                </div>
+            </div>
+        </div>
+
+        <div style="display: flex; justify-content: flex-end; gap: 0.6rem; margin-top: 1.15rem; padding-top: 0.85rem; border-top: 1px solid rgba(255,255,255,0.08);">
+            <button type="button" onclick="SeatMapEditor.closeSubsectorModal()" class="btn btn-cancel-custom" style="font-size: 0.8rem; padding: 0.45rem 0.95rem;">
+                Cancelar
+            </button>
+            <button type="button" onclick="SeatMapEditor.saveSubsectorModal()" class="btn btn-primary" style="background: linear-gradient(135deg, #EC4899 0%, #DB2777 100%); border: none; font-size: 0.8rem; font-weight: 800; padding: 0.45rem 1.1rem; border-radius: 8px;">
+                💾 Guardar Subsector
+            </button>
         </div>
     </div>
 </div>

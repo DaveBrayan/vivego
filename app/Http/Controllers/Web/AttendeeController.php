@@ -746,7 +746,8 @@ class AttendeeController extends Controller
             }
         }
 
-        $zones = is_array($event->zones) ? $event->zones : [];
+        $rawZones = is_array($event->zones) ? $event->zones : [];
+        $zones = !empty($rawZones) ? \App\Models\Event::expandZonesWithSubsectors($rawZones, false) : [];
         $zonesAttendance = [];
 
         foreach ($zones as $z) {

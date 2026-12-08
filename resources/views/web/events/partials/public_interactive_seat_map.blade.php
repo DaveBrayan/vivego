@@ -95,9 +95,8 @@
     }
 
     .svg-public-zone.has-seats.selected {
-        stroke-width: 3.2px !important;
-        stroke: #FF5500 !important;
-        filter: drop-shadow(0 6px 18px rgba(255, 85, 0, 0.35)) !important;
+        stroke: none !important;
+        filter: none !important;
     }
 
     .svg-public-zone.stage-zone {
@@ -305,14 +304,14 @@
                         totalPointsCount++;
                     });
                 }
-                if (z.label_x !== undefined && z.label_x !== null && z.label_y !== undefined && z.label_y !== null) {
+                if (!(Array.isArray(z.seats) && z.seats.length > 0) && z.label_x !== undefined && z.label_x !== null && z.label_y !== undefined && z.label_y !== null) {
                     const lx = parseFloat(z.label_x);
                     const ly = parseFloat(z.label_y);
                     if (!isNaN(lx) && !isNaN(ly)) {
-                        if (lx - 50 < minX) minX = lx - 50;
-                        if (lx + 50 > maxX) maxX = lx + 50;
-                        if (ly - 20 < minY) minY = ly - 20;
-                        if (ly + 20 > maxY) maxY = ly + 20;
+                        if (lx - 70 < minX) minX = lx - 70;
+                        if (lx + 70 > maxX) maxX = lx + 70;
+                        if (ly - 22 < minY) minY = ly - 22;
+                        if (ly + 22 > maxY) maxY = ly + 22;
                         totalPointsCount++;
                     }
                 }
@@ -321,8 +320,8 @@
             if (totalPointsCount > 0) {
                 const boxWidth = Math.max(100, maxX - minX);
                 const boxHeight = Math.max(100, maxY - minY);
-                const padX = Math.max(18, Math.round(boxWidth * 0.035));
-                const padY = Math.max(18, Math.round(boxHeight * 0.035));
+                const padX = Math.max(20, Math.round(boxWidth * 0.04));
+                const padY = Math.max(24, Math.round(boxHeight * 0.05));
                 const vbX = Math.round(minX - padX);
                 const vbY = Math.round(minY - padY);
                 const vbW = Math.round(boxWidth + padX * 2);
@@ -399,12 +398,12 @@
                     polygon.setAttribute('stroke-width', '1.5');
                     polygon.setAttribute('class', 'svg-public-zone stage-zone');
                 } else if (hasSeats) {
-                    // Zona con butacas: fondo contenedor
-                    polygon.setAttribute('fill', isDigitalDisabled ? '#475569' : color);
-                    polygon.setAttribute('fill-opacity', isDigitalDisabled ? '0.18' : (isSelected ? '0.35' : '0.22'));
-                    polygon.setAttribute('stroke', isSelected ? '#FF5500' : (isDigitalDisabled ? '#64748B' : color));
-                    polygon.setAttribute('stroke-width', isSelected ? '2.8' : '1.8');
-                    polygon.setAttribute('class', `svg-public-zone has-seats ${isSelected ? 'selected' : ''} ${isDigitalDisabled ? 'digital-disabled' : ''}`);
+                    // Zona con butacas: contenedor transparente sin marco ni etiqueta
+                    polygon.setAttribute('fill', 'transparent');
+                    polygon.setAttribute('fill-opacity', '0');
+                    polygon.setAttribute('stroke', 'none');
+                    polygon.setAttribute('stroke-width', '0');
+                    polygon.setAttribute('class', `svg-public-zone has-seats ${isDigitalDisabled ? 'digital-disabled' : ''}`);
                 } else {
                     // Zona General sin butacas: color sólido vibrante con alto impacto
                     polygon.setAttribute('fill', isDigitalDisabled ? '#64748B' : color);
@@ -488,67 +487,57 @@
                     const sW = Math.max(1, sMaxX - sMinX);
                     const sH = Math.max(1, sMaxY - sMinY);
 
-                    const sCols = parseInt(z.seat_cols || z.cols) || (Array.isArray(z.seats) ? new Set(z.seats.map(s => s.col)).size : 10);
-                    const sRows = parseInt(z.seat_rows || z.rows) || (Array.isArray(z.seats) ? new Set(z.seats.map(s => s.row)).size : 5);
+                    const sCols = parseInt(z.seat_cols || z.cols) || (Array.isArray(z.seats) ? Math.max(1, new Set(z.seats.map(s => Math.round(s._origX))).size) : 10);
+                    const sRows = parseInt(z.seat_rows || z.rows) || (Array.isArray(z.seats) ? Math.max(1, new Set(z.seats.map(s => Math.round(s._origY))).size) : 5);
 
-                    // Margen visual garantizado entre los bordes de la zona y los extremos de las butacas exteriores
-                    // (evita que la primera columna y la última queden pegadas a las líneas de borde)
-                    let outerMarginX = Math.max(22, Math.min(32, Math.round(zW * 0.045)));
-                    if (sCols >= 16) {
-                        outerMarginX = Math.max(20, Math.min(28, Math.round(zW * 0.040)));
-                    } else if (sCols >= 10) {
-                        outerMarginX = Math.max(24, Math.min(34, Math.round(zW * 0.055)));
-                    } else {
-                        outerMarginX = Math.max(26, Math.min(40, Math.round(zW * 0.070)));
-                    }
+                    // Márgenes proporcionales compactos para aprovechar todo el contenedor y evitar butacas pequeñas
+                    const outerMarginX = Math.max(8, Math.min(20, Math.round(zW * 0.035)));
+                    const outerMarginY = Math.max(6, Math.min(16, Math.round(zH * 0.075)));
 
-                    let outerMarginY = Math.max(18, Math.min(28, Math.round(zH * 0.075)));
-                    if (sRows >= 10) {
-                        outerMarginY = Math.max(16, Math.min(24, Math.round(zH * 0.060)));
-                    } else if (sRows >= 6) {
-                        outerMarginY = Math.max(18, Math.min(26, Math.round(zH * 0.070)));
-                    } else {
-                        outerMarginY = Math.max(20, Math.min(32, Math.round(zH * 0.085)));
-                    }
-
-                    // Espacio interior disponible dentro de los márgenes garantizados
+                    // Espacio interior disponible dentro de los márgenes
                     const availInnerW = Math.max(20, zW - 2 * outerMarginX);
                     const availInnerH = Math.max(20, zH - 2 * outerMarginY);
 
-                    // Para N columnas, hay N asientos y (N - 1) separaciones libres de 4 a 5px
+                    // Separación base de 3.5px entre butacas para maximizar el tamaño de cada butaca
+                    const minGap = 3.5;
                     let maxSideByCol = availInnerW;
                     if (sCols > 1) {
-                        maxSideByCol = Math.floor((availInnerW - (sCols - 1) * 4.5) / sCols);
+                        maxSideByCol = Math.floor((availInnerW - (sCols - 1) * minGap) / sCols);
                     }
                     let maxSideByRow = availInnerH;
                     if (sRows > 1) {
-                        maxSideByRow = Math.floor((availInnerH - (sRows - 1) * 5.0) / sRows);
+                        maxSideByRow = Math.floor((availInnerH - (sRows - 1) * minGap) / sRows);
                     }
 
-                    // Tamaño ideal de la butaca para que luzca grande y notoria con separación limpia
-                    const seatSide = Math.max(12, Math.min(42, Math.min(maxSideByCol, maxSideByRow)));
+                    // Tamaño ideal de la butaca para que luzca grande, legible y compacta
+                    const seatSide = Math.max(12, Math.min(44, Math.min(maxSideByCol, maxSideByRow)));
                     const halfSide = seatSide / 2;
                     const cornerRadius = Math.max(3, Math.min(6, Math.round(seatSide * 0.18)));
-                    const strokeW = seatSide < 20 ? '1.0' : (seatSide < 28 ? '1.3' : '1.6');
+                    const strokeW = seatSide < 20 ? '1.1' : (seatSide < 28 ? '1.3' : '1.6');
 
-                    // Centros de la primera y última butaca:
-                    // Se suma/resta halfSide para que el borde exterior de la butaca quede EXACTAMENTE
-                    // a outerMarginX del borde de la zona, dejando un margen limpio y uniforme a los laterales
-                    let targetMinX = zMinX + outerMarginX + halfSide;
-                    let targetMaxX = zMaxX - outerMarginX - halfSide;
+                    // Tope de separación máxima entre butacas para evitar huecos grandes en cajas anchas
+                    const maxGap = Math.max(3.5, Math.min(7, Math.round(seatSide * 0.28)));
+                    const idealGridW = sCols * seatSide + Math.max(0, sCols - 1) * maxGap;
+                    const idealGridH = sRows * seatSide + Math.max(0, sRows - 1) * maxGap;
+                    const usedGridW = Math.min(availInnerW, Math.max(seatSide, idealGridW));
+                    const usedGridH = Math.min(availInnerH, Math.max(seatSide, idealGridH));
+
+                    const centerBoxX = (zMinX + zMaxX) / 2;
+                    const centerBoxY = (zMinY + zMaxY) / 2;
+
+                    let targetMinX = centerBoxX - usedGridW / 2 + halfSide;
+                    let targetMaxX = centerBoxX + usedGridW / 2 - halfSide;
                     if (targetMaxX < targetMinX) {
-                        const midX = (zMinX + zMaxX) / 2;
-                        targetMinX = midX;
-                        targetMaxX = midX;
+                        targetMinX = centerBoxX;
+                        targetMaxX = centerBoxX;
                     }
                     const targetW = Math.max(1, targetMaxX - targetMinX);
 
-                    let targetMinY = zMinY + outerMarginY + halfSide;
-                    let targetMaxY = zMaxY - outerMarginY - halfSide;
+                    let targetMinY = centerBoxY - usedGridH / 2 + halfSide;
+                    let targetMaxY = centerBoxY + usedGridH / 2 - halfSide;
                     if (targetMaxY < targetMinY) {
-                        const midY = (zMinY + zMaxY) / 2;
-                        targetMinY = midY;
-                        targetMaxY = midY;
+                        targetMinY = centerBoxY;
+                        targetMaxY = centerBoxY;
                     }
                     const targetH = Math.max(1, targetMaxY - targetMinY);
 
@@ -576,10 +565,22 @@
                     }
 
                     z.seats.forEach((seat, sIdx) => {
+                        const subObj = (seat.subsector_id && Array.isArray(z.subsectors))
+                            ? z.subsectors.find(sb => sb.id === seat.subsector_id)
+                            : null;
+                        const seatZoneName = (subObj && subObj.name) ? subObj.name : (seat.subsector_name || z.name);
+                        const seatColor = (subObj && subObj.color) ? subObj.color : (seat.subsector_color || color);
+                        const seatPriceVal = (subObj && subObj.price !== undefined && subObj.price !== null) ? parseFloat(subObj.price) : priceVal;
+                        const seatIsDigitalDisabled = subObj ? !!subObj.is_digital_disabled : isDigitalDisabled;
+                        const seatIsZoneAvailable = subObj ? (subObj.available !== false && subObj.is_available !== false) : isZoneAvailable;
+                        const seatZoneContext = subObj
+                            ? { ...z, name: seatZoneName, price: seatPriceVal, color: seatColor, is_digital_disabled: seatIsDigitalDisabled, available: seatIsZoneAvailable, is_available: seatIsZoneAvailable }
+                            : z;
+
                         const isOccupied = (seat.status === 'occupied' || seat.status === 'ocupado' || seat.status === 'vendido' || seat.is_occupied);
-                        const isBlocked = isDigitalDisabled || !isZoneAvailable;
+                        const isBlocked = seatIsDigitalDisabled || !seatIsZoneAvailable;
                         
-                        // Extraer el código visible según la configuración (ej: A1, A2... o 1-1)
+                        // Extraer el código visible según la configuración (ej: A1, A2... o 1-1 o correlativo 1, 2, 3...)
                         let displayNum = '';
                         if (seat.row !== undefined && seat.row !== null && seat.row !== '' &&
                             seat.col !== undefined && seat.col !== null && seat.col !== '') {
@@ -624,7 +625,8 @@
                         const seatG = document.createElementNS(NS, 'g');
                         seatG.setAttribute('class', 'public-seat-group' + (isOccupied ? ' occupied' : '') + (isBlocked ? ' digital-disabled' : ''));
                         seatG.setAttribute('data-seat-id', seat.label || seat.display_name || seat.number || seat.id || '');
-                        seatG.setAttribute('data-zone-name', z.name);
+                        seatG.setAttribute('data-zone-name', seatZoneName);
+                        seatG.setAttribute('data-parent-zone-name', z.name);
                         seatG.style.cursor = (isOccupied || isBlocked) ? 'not-allowed' : 'pointer';
 
                         // Cuadro de Butaca más grande y notorio con borde blanco nítido y sombra
@@ -636,7 +638,7 @@
                         rect.setAttribute('rx', cornerRadius);
                         rect.setAttribute('ry', cornerRadius);
                         rect.setAttribute('class', 'public-seat-rect');
-                        rect.setAttribute('fill', isOccupied ? '#DC2626' : (isBlocked ? '#475569' : color));
+                        rect.setAttribute('fill', isOccupied ? '#DC2626' : (isBlocked ? '#475569' : seatColor));
                         rect.setAttribute('stroke', isOccupied ? '#991B1B' : (isBlocked ? '#94A3B8' : '#FFFFFF'));
                         rect.setAttribute('stroke-width', strokeW);
                         rect.setAttribute('stroke-opacity', isOccupied ? '0.9' : '0.85');
@@ -664,7 +666,7 @@
                         // Eventos sobre butaca individual (el tooltip aparece solo al pasar el mouse por la butaca)
                         seatG.addEventListener('mouseenter', (e) => {
                             e.stopPropagation();
-                            this.onSeatMouseEnter(e, seat, z, isOccupied);
+                            this.onSeatMouseEnter(e, seat, seatZoneContext, isOccupied);
                         });
                         seatG.addEventListener('mousemove', (e) => {
                             e.stopPropagation();
@@ -676,7 +678,7 @@
                         });
                         seatG.addEventListener('click', (e) => {
                             e.stopPropagation();
-                            this.onSeatClick(seatG, seat, z, isOccupied);
+                            this.onSeatClick(seatG, seat, seatZoneContext, isOccupied);
                         });
 
                         seatsGroup.appendChild(seatG);
@@ -712,7 +714,7 @@
 
                         const mainTxt = document.createElementNS(NS, 'text');
                         mainTxt.setAttribute('x', centerX);
-                        mainTxt.setAttribute('y', priceVal > 0 ? (centerY - 5) : centerY);
+                        mainTxt.setAttribute('y', centerY);
                         mainTxt.setAttribute('text-anchor', 'middle');
                         mainTxt.setAttribute('dominant-baseline', 'central');
                         mainTxt.setAttribute('fill', '#FFFFFF');
@@ -722,70 +724,9 @@
                         mainTxt.setAttribute('letter-spacing', '1.5px');
                         mainTxt.textContent = rawTitle;
                         textG.appendChild(mainTxt);
-
-                        if (priceVal > 0) {
-                            const subTxt = document.createElementNS(NS, 'text');
-                            subTxt.setAttribute('x', centerX);
-                            subTxt.setAttribute('y', centerY + Math.max(14, titleFontSize * 0.65));
-                            subTxt.setAttribute('text-anchor', 'middle');
-                            subTxt.setAttribute('dominant-baseline', 'central');
-                            subTxt.setAttribute('fill', 'rgba(255, 255, 255, 0.95)');
-                            subTxt.setAttribute('font-size', Math.max(9.5, Math.min(13, titleFontSize * 0.45)));
-                            subTxt.setAttribute('font-weight', '800');
-                            subTxt.setAttribute('font-family', 'sans-serif');
-                            subTxt.textContent = priceFormatted;
-                            textG.appendChild(subTxt);
-                        }
                     }
 
                     labelsGroup.appendChild(textG);
-                } else {
-                    // 2.4 Si tiene Butacas: Nombre del Sector Arriba de la Zona (o en posición personalizada)
-                    const headerG = document.createElementNS(NS, 'g');
-                    headerG.setAttribute('class', 'svg-zone-header-badge');
-                    headerG.style.pointerEvents = 'none';
-
-                    const rawTitle = nameText.toUpperCase();
-                    const defaultLabelY = (zMinY >= 34) ? (zMinY - 14) : Math.max(14, zMinY + 14);
-                    const labelX = hasCustomLabel ? centerX : autoCenterX;
-                    const labelY = hasCustomLabel ? centerY : defaultLabelY;
-
-                    let titleTextContent = '';
-                    if (isDigitalDisabled) {
-                        titleTextContent = `${rawTitle} • 🔒 SOLO FÍSICA`;
-                    } else if (!isZoneAvailable) {
-                        titleTextContent = `${rawTitle} • 🚫 AGOTADO`;
-                    } else {
-                        titleTextContent = `${rawTitle}${priceVal > 0 ? ' • ' + priceFormatted : ''}`;
-                    }
-                    const badgeW = Math.max(90, Math.min(280, titleTextContent.length * 8.0 + 26));
-
-                    const badgeRect = document.createElementNS(NS, 'rect');
-                    badgeRect.setAttribute('x', labelX - badgeW / 2);
-                    badgeRect.setAttribute('y', labelY - 12);
-                    badgeRect.setAttribute('width', badgeW);
-                    badgeRect.setAttribute('height', '24');
-                    badgeRect.setAttribute('rx', '7');
-                    badgeRect.setAttribute('fill', 'rgba(15, 23, 42, 0.92)');
-                    badgeRect.setAttribute('stroke', isDigitalDisabled ? '#64748B' : color);
-                    badgeRect.setAttribute('stroke-width', '1.3');
-                    badgeRect.setAttribute('filter', 'url(#publicSeatShadow)');
-                    headerG.appendChild(badgeRect);
-
-                    const titleTxt = document.createElementNS(NS, 'text');
-                    titleTxt.setAttribute('x', labelX);
-                    titleTxt.setAttribute('y', labelY);
-                    titleTxt.setAttribute('text-anchor', 'middle');
-                    titleTxt.setAttribute('dominant-baseline', 'central');
-                    titleTxt.setAttribute('fill', '#FFFFFF');
-                    titleTxt.setAttribute('font-size', '11');
-                    titleTxt.setAttribute('font-weight', '900');
-                    titleTxt.setAttribute('font-family', 'sans-serif');
-                    titleTxt.setAttribute('letter-spacing', '0.5px');
-                    titleTxt.textContent = titleTextContent;
-                    headerG.appendChild(titleTxt);
-
-                    labelsGroup.appendChild(headerG);
                 }
             });
 
@@ -989,18 +930,37 @@
             this.syncZoneSeatCount(z.name);
         },
 
+        findZoneOrSubsector: function(zoneName) {
+            if (!zoneName) return null;
+            for (const z of (this.zones || [])) {
+                if (Array.isArray(z.subsectors) && z.subsectors.length > 0) {
+                    const sub = z.subsectors.find(sb => this.isZoneMatch(sb.name, zoneName));
+                    if (sub) {
+                        return {
+                            ...sub,
+                            seats: (z.seats || []).filter(s => s.subsector_id === sub.id),
+                            parentZone: z
+                        };
+                    }
+                }
+            }
+            return (this.zones || []).find(item => this.isZoneMatch(item.name, zoneName)) || null;
+        },
+
         syncZoneSeatCount: function(zoneName) {
-            const z = this.zones.find(item => this.isZoneMatch(item.name, zoneName));
+            const z = this.findZoneOrSubsector(zoneName);
             const actualName = z ? z.name : zoneName;
 
-            // 1. Obtener todas las butacas seleccionadas actualmente en esta zona
+            // 1. Obtener todas las butacas seleccionadas actualmente en esta zona o subsector
             const selectedGroups = Array.from(document.querySelectorAll(`.public-seat-group.selected[data-zone-name="${actualName}"]`));
             const selectedCount = selectedGroups.length;
             const seatCodes = selectedGroups.map(g => g.getAttribute('data-seat-id') || 'Asiento').filter(Boolean);
 
-            // 2. Resaltar la zona completa si tiene al menos 1 butaca seleccionada
-            document.querySelectorAll(`.svg-public-zone[data-zone-name="${actualName}"]`).forEach(poly => {
-                if (selectedCount > 0) {
+            // 2. Resaltar la zona completa si tiene al menos 1 butaca seleccionada (incluyendo subsectores)
+            const parentName = z && z.parentZone ? z.parentZone.name : actualName;
+            const anyParentSeatSelected = document.querySelectorAll(`.public-seat-group.selected[data-parent-zone-name="${parentName}"]`).length > 0;
+            document.querySelectorAll(`.svg-public-zone[data-zone-name="${parentName}"]`).forEach(poly => {
+                if (selectedCount > 0 || anyParentSeatSelected) {
                     poly.classList.add('selected');
                 } else {
                     poly.classList.remove('selected');
@@ -1063,7 +1023,7 @@
         },
 
         selectNextAvailableSeat: function(zoneName) {
-            const z = this.zones.find(item => this.isZoneMatch(item.name, zoneName));
+            const z = this.findZoneOrSubsector(zoneName);
             if (z && (z.is_digital_disabled || z.available === false || z.is_available === false)) {
                 return false;
             }
@@ -1078,7 +1038,7 @@
         },
 
         unselectLastSeat: function(zoneName) {
-            const z = this.zones.find(item => this.isZoneMatch(item.name, zoneName));
+            const z = this.findZoneOrSubsector(zoneName);
             const actualName = z ? z.name : zoneName;
 
             const selectedGroups = Array.from(document.querySelectorAll(`.public-seat-group.selected[data-zone-name="${actualName}"]`));
@@ -1091,8 +1051,9 @@
         },
 
         hasSeatsInZone: function(zoneName) {
-            const z = this.zones.find(item => this.isZoneMatch(item.name, zoneName));
-            return !!(z && Array.isArray(z.seats) && z.seats.length > 0);
+            const z = this.findZoneOrSubsector(zoneName);
+            if (z && Array.isArray(z.seats) && z.seats.length > 0) return true;
+            return !!document.querySelector(`.public-seat-group[data-zone-name="${zoneName}"]`);
         },
 
         selectGeneralZone: function(zoneName) {

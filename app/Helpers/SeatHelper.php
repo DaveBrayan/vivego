@@ -27,6 +27,14 @@ if (!function_exists('formatShortSeatCode')) {
                 }
             }
 
+            // Si no hay fila (solo correlativo numérico sin letras, ej: 1, 2, ..., 48)
+            if ($row === '' && $number !== '' && preg_match('/^\d+$/', $number)) {
+                return $number;
+            }
+            if ($row === '' && $col !== '' && preg_match('/^\d+$/', $col)) {
+                return $col;
+            }
+
             if ($label !== '') {
                 $seat = $label;
             } elseif ($number !== '') {
@@ -46,6 +54,11 @@ if (!function_exists('formatShortSeatCode')) {
         // Si viene con prefijo de letra duplicado como "AA-3", "AA3", "AA_3"
         if (preg_match('/^([A-Za-z])\1[\s\-_]*([0-9]+)$/', $seat, $m)) {
             return strtoupper($m[1]) . $m[2];
+        }
+
+        // Caso 0: "Butaca 17" o "Asiento 17" o "#17" (solo número sin fila)
+        if (preg_match('/^(?:Butaca|Asiento)\s*#?\s*([0-9]+)$/iu', $seat, $m)) {
+            return $m[1];
         }
 
         // Caso 1: "Fila A - Asiento 1" o "Fila A - Columna 1"
